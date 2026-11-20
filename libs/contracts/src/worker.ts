@@ -16,6 +16,24 @@ export const workerJobSchema = z.strictObject({
 });
 export type WorkerJob = z.infer<typeof workerJobSchema>;
 
+/**
+ * Environment of a worker container (DockerLauncher locally, user-data on EC2; decisions D9). Credentials come from
+ * the standard AWS variables (locally minioadmin) or the instance profile. Endpoints are unset on AWS.
+ */
+export const workerEnvSchema = z.object({
+  JOB_URI: z.string().regex(/^s3:\/\/[a-z0-9.-]+\/runs\/[0-9A-HJKMNP-TV-Z]{26}\/(matlab|python)\/job\.json$/),
+  AWS_REGION: z.string().min(1).default('eu-west-3'),
+  DYNAMODB_ENDPOINT: z.url().optional(),
+  S3_ENDPOINT: z.url().optional(),
+});
+export type WorkerEnv = z.infer<typeof workerEnvSchema>;
+
+// Rules for every worker-agent write to `RUN#<runId>` / `META` (decisions D9), so `RunRepository.update` (conditional
+// on `version`) and the SSE reader see each change:
+// - every UpdateItem sets `version = version + 1`;
+// - on start it sets `status = running` with the condition `status = starting` (a lost race is not an error);
+// - locally (taskToken null) it uploads every `raw-<k>.json` and writes `envs.<env>.processes` before `envs.<env>.state = done`.
+
 /** Output of `SendTaskSuccess` (PLAN §6). */
 export const workerResultSchema = z.strictObject({
   rawKeys: z.array(z.string().min(1)).min(1),
