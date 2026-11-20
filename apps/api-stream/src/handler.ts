@@ -4,13 +4,15 @@ import type { LambdaFunctionURLEvent } from 'aws-lambda';
 import { joseVerifier, originChecker } from '../../api/src/access';
 import { handleStream, type ResponseStream, type StreamDeps } from './stream';
 
-/** The Lambda runtime global for response streaming; absent in plain Node (scripts/check-bundles.mjs). */
+/** The Lambda runtime global for response streaming; absent (or partial, some libs stub it) in plain Node. */
 declare const awslambda:
   | {
-      streamifyResponse(fn: (event: LambdaFunctionURLEvent, stream: ResponseStream) => Promise<void>): (...args: unknown[]) => unknown;
-      HttpResponseStream: { from(stream: ResponseStream, metadata: object): ResponseStream };
+      streamifyResponse?(fn: (event: LambdaFunctionURLEvent, stream: ResponseStream) => Promise<void>): (...args: unknown[]) => unknown;
+      HttpResponseStream?: { from(stream: ResponseStream, metadata: object): ResponseStream };
     }
   | undefined;
+// `typeof` is the only safe read of an undeclared global.
+const runtime = typeof awslambda === 'undefined' ? undefined : awslambda;
 
 let deps: StreamDeps | undefined;
 
@@ -21,7 +23,7 @@ function getDeps(): StreamDeps {
       runs: createStores(config).repo,
       verify: joseVerifier(config),
       checkOrigin: originChecker(config.ORIGIN_VERIFY_PARAM, config.AWS_REGION),
-      withMetadata: (stream, metadata) => (typeof awslambda === 'undefined' ? stream : awslambda.HttpResponseStream.from(stream, metadata)),
+      withMetadata: (stream, metadata) => (runtime?.HttpResponseStream ? runtime.HttpResponseStream.from(stream, metadata) : stream),
     };
   }
   return deps;
@@ -30,4 +32,4 @@ function getDeps(): StreamDeps {
 const stream = (event: LambdaFunctionURLEvent, responseStream: ResponseStream) => handleStream(event, responseStream, getDeps());
 
 /** Function URL (RESPONSE_STREAM) handler (P5). Outside Lambda it is the plain function (bundle load check). */
-export const handler = typeof awslambda === 'undefined' ? stream : awslambda.streamifyResponse(stream);
+export const handler = runtime?.streamifyResponse ? runtime.streamifyResponse(stream) : stream;
