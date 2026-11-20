@@ -1,6 +1,9 @@
 #!/usr/bin/env node
-// `pnpm smoke:local`: one 3-instance run through the local API (`pnpm dev:api`, worker images built) with a mock token.
-//   API_BASE (default http://localhost:8095/api/v1), OIDC_ISSUER (default http://localhost:8085/knapsack), ENVS (default matlab,python)
+// `pnpm smoke:local`: one run through the local API (`pnpm dev:api`, worker images built) with a mock token.
+//   API_BASE (default http://localhost:8095/api/v1), OIDC_ISSUER (default http://localhost:8085/knapsack), ENVS (default matlab,python),
+//   COUNT instances (default 3), OUT: directory for <env>.json (the run files, decoded)
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { TextDecoder } from 'node:util';
 import { URLSearchParams } from 'node:url';
 import { gunzipSync } from 'node:zlib';
@@ -18,7 +21,7 @@ if (!tokenRes.ok) throw new Error(`mock OIDC answered ${tokenRes.status}; run \`
 const auth = { authorization: `Bearer ${(await tokenRes.json()).access_token}` };
 
 const started = Date.now();
-const created = await fetch(`${api}/runs`, { method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, body: JSON.stringify({ environments, instances: { count: 3 } }) });
+const created = await fetch(`${api}/runs`, { method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, body: JSON.stringify({ environments, instances: { count: Number(process.env.COUNT ?? 3) } }) });
 if (created.status !== 202) throw new Error(`POST /runs answered ${created.status}: ${await created.text()}`);
 const { runId } = await created.json();
 console.log(`run ${runId} created`);
@@ -52,5 +55,9 @@ for (const env of environments) {
   // fetch may already have decoded the gzip body.
   const file = JSON.parse((body[0] === 0x1f ? gunzipSync(body) : body).toString('utf8'));
   console.log(`${env}: schema ${file.schema_version}, ${file.instances.length} instances, ranking ${file.summary.ranking_by_median_time.join(' < ')}`);
+  if (process.env.OUT) {
+    mkdirSync(process.env.OUT, { recursive: true });
+    writeFileSync(join(process.env.OUT, `${env}.json`), JSON.stringify(file, null, 2));
+  }
 }
 console.log(`smoke ok in ${((Date.now() - started) / 1000).toFixed(1)} s`);

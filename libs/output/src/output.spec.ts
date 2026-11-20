@@ -23,7 +23,8 @@ function diff(actual: unknown, expected: unknown, path = '$', out: string[] = []
 
 /**
  * kb_add_ratios.m (v3 MATLAB fixture) divides by max(base, eps = 2.2e-16) and has no zero-memory guard; Node ports
- * add_ratios.py (1e-12, memory null when either is 0) for both environments. Only these per-instance ratios differ.
+ * add_ratios.py (1e-12, memory null when either is 0) for both environments. Only these per-instance ratios differ
+ * (45 in the MATLAB fixture), accepted by the owner (decisions D12).
  */
 const MATLAB_RATIO_RULE = /^\$\.instances\.\d+\.results\.\w+\.cost_ratio_vs_reference\.(cpu|memory): /;
 
