@@ -1,0 +1,52 @@
+# Supply chain (PLAN §13, copied from NexusBench): weekly updates for npm, the SHA-pinned actions and the Terraform providers.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      aws-sdk:
+        patterns: ["@aws-sdk/*", "@smithy/*"]
+      nestjs:
+        patterns: ["@nestjs/*", "nestjs-zod"]
+      powertools:
+        patterns: ["@aws-lambda-powertools/*"]
+      lint-and-test:
+        patterns: ["eslint", "@eslint/*", "typescript-eslint", "jest", "ts-jest", "@types/*", "supertest", "aws-sdk-client-mock"]
+    # Majors that need a deliberate migration (NB D23); minor and patch updates still come through.
+    ignore:
+      - dependency-name: "@nestjs/*" # NB D1: Nest 12 is ESM-only
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@codegenie/serverless-express" # NB D3: 5.x needs Node >= 24, the runtime is nodejs22.x
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "typescript" # NB D2: 6.0 fails the Jest config
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "eslint" # NB D12: ESLint 10 recommended rules fail lint
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@eslint/js"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@types/node" # follows the nodejs22.x runtime
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: terraform
+    directories:
+      - /infra/bootstrap
+      - /infra/prod
+      - /infra/modules/lambda
+    schedule:
+      interval: weekly
+
+  # Worker base images are digest-pinned (decisions D1).
+  - package-ecosystem: docker
+    directories:
+      - /images/worker-python
+      - /images/worker-matlab
+    schedule:
+      interval: weekly

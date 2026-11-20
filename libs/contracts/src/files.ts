@@ -34,7 +34,11 @@ export const algorithmEntrySchema = z.strictObject({
 });
 export type AlgorithmEntry = z.infer<typeof algorithmEntrySchema>;
 
-/** Content of `algorithms/<id>/kp_algo_<id>_output.schema.json` (ADR 0014). */
+/**
+ * Content of `algorithms/<id>/kp_algo_<id>_output.schema.json` (ADR 0014): `$schema`, `entry`, `config`, `details`.
+ * `entry.properties.config` is only `{type: object}`; the entry's `config` and a request's merged `algorithm_config`
+ * are checked against the top-level `config` (decisions D9, Lane A D-A2).
+ */
 export const algorithmSchemasSchema = z.looseObject({ entry: jsonObjectSchema, config: jsonObjectSchema, details: jsonObjectSchema });
 
 /** `results.<id>.cost`; implementations may add keys (output-format.md). */
@@ -90,6 +94,19 @@ export const rawFileSchema = z.strictObject({
   timing: z.strictObject({ total_time_seconds: z.number().min(0) }),
 });
 export type RawFile = z.infer<typeof rawFileSchema>;
+
+/** Output of the CLI's `--describe` / image `describe`, and the file `libs/catalog/catalog.<env>.json` (P6). */
+export const describeOutputSchema = z.looseObject({
+  project: projectSchema,
+  environment: environmentInfoSchema,
+  algorithms: z.array(algorithmEntrySchema).min(1),
+  algorithm_schemas: z.record(algorithmIdSchema, algorithmSchemasSchema),
+});
+export type DescribeOutput = z.infer<typeof describeOutputSchema>;
+
+/** `GET /api/v1/algorithms`: the describe output of each environment, keyed by environment (decisions D9). */
+export const algorithmCatalogSchema = z.partialRecord(environmentSchema, describeOutputSchema);
+export type AlgorithmCatalog = z.infer<typeof algorithmCatalogSchema>;
 
 /** One generated instance; `id` is global even inside a shard (P7). */
 export const instanceSchema = z

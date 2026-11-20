@@ -290,7 +290,7 @@
           "additionalProperties": false,
           "required": ["benchmark_sha", "server_version", "image_digest"],
           "properties": {
-            "benchmark_sha": { "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
+            "benchmark_sha": { "type": ["string", "null"], "pattern": "^[0-9a-f]{7,40}$" },
             "server_version": { "type": "string", "minLength": 1 },
             "image_digest": { "type": ["string", "null"] }
           }
