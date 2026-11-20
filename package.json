@@ -17,6 +17,9 @@
     "build": "node scripts/build.mjs",
     "build:tsc": "node scripts/build.mjs --tsc-only",
     "check-bundles": "node scripts/check-bundles.mjs",
+    "build:agent": "node scripts/build.mjs --tsc-only && node apps/worker-agent/bundle.mjs",
+    "catalog": "node scripts/catalog.mjs",
+    "check-schemas": "node scripts/check-schemas.mjs",
     "local:up": "docker compose up -d --wait",
     "local:down": "docker compose down"
   },
