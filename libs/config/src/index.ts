@@ -31,8 +31,8 @@ export const orchestratorEnvSchema = commonEnvSchema.extend({
   SUBNET_IDS: z.string().default(''),
   STATE_MACHINE_ARN: z.string().optional(),
   /** Benchmark commit per environment for `server.code` (images/pins.json at deploy). */
-  BENCHMARK_SHA_MATLAB: z.string().regex(/^[0-9a-f]{7,40}$/).default('0000000'),
-  BENCHMARK_SHA_PYTHON: z.string().regex(/^[0-9a-f]{7,40}$/).default('0000000'),
+  BENCHMARK_SHA_MATLAB: z.string().regex(/^[0-9a-f]{7,40}$/).optional(),
+  BENCHMARK_SHA_PYTHON: z.string().regex(/^[0-9a-f]{7,40}$/).optional(),
   IMAGE_DIGEST_MATLAB: z.string().optional(),
   IMAGE_DIGEST_PYTHON: z.string().optional(),
   /** Worker processes per environment; unset = one per vCPU (Q20). */

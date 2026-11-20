@@ -21,7 +21,7 @@ export type EnvResult = WorkerResult & { env: Environment };
 export interface CodeInfo {
   serverVersion: string;
   region: string;
-  benchmarkSha: Record<Environment, string>;
+  benchmarkSha: Partial<Record<Environment, string>>;
   imageDigest: Partial<Record<Environment, string>>;
 }
 
@@ -51,7 +51,7 @@ export async function formatRun(stores: Stores, code: CodeInfo, runId: string, r
     const server: ServerBlock = {
       run_id: runId,
       request: run.request,
-      code: { benchmark_sha: code.benchmarkSha[env], server_version: code.serverVersion, image_digest: code.imageDigest[env] ?? null },
+      code: { benchmark_sha: code.benchmarkSha[env] ?? null, server_version: code.serverVersion, image_digest: code.imageDigest[env] ?? null },
       vm: result.vm && { type: result.vm.type, market: result.vm.market, vcpus: result.processes, region: code.region },
       processes: result.processes,
       phases_s,

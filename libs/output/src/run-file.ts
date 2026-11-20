@@ -8,7 +8,7 @@ import { ratios, summarize, type ScoredInstance, type ScoredResult } from './sum
 export interface ServerBlock {
   run_id: string;
   request: Record<string, unknown>;
-  code: { benchmark_sha: string; server_version: string; image_digest: string | null };
+  code: { benchmark_sha: string | null; server_version: string; image_digest: string | null };
   vm: { type: string; market: 'spot' | 'on-demand'; vcpus: number; region: string } | null;
   processes: number;
   phases_s: Record<'queued' | 'instances' | 'boot' | 'execution' | 'output', number | null>;
