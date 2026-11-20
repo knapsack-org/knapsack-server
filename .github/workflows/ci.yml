@@ -1,0 +1,129 @@
+# CI (PLAN §13), copied from NexusBench backend-services: lint → typecheck → unit → e2e (compose services) → build +
+# check-bundles → check-schemas → gitleaks → audit, then terraform fmt + validate. No terraform plan: plan 1 has no AWS.
+# Actions are pinned by commit SHA; Dependabot keeps them current.
+# Secret BENCHMARK_REPOS_TOKEN (fine-grained, read-only contents of the two benchmark repos) enables check-schemas.
+name: ci
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TF_VERSION: 1.16.4
+  GITLEAKS_VERSION: 8.30.1
+  GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+
+jobs:
+  build:
+    name: lint, test, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      HAS_BENCHMARK_TOKEN: ${{ secrets.BENCHMARK_REPOS_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # gitleaks scans the history
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+
+      # Same stack as on the developer PC (docker-compose.yml): DynamoDB Local, MinIO, mock OIDC.
+      - run: pnpm local:up
+      - run: pnpm test:e2e --passWithNoTests
+
+      - name: Build and bundle (every Lambda must exist and load as on Lambda)
+        if: hashFiles('apps/**/*.ts') != ''
+        run: |
+          pnpm build
+          node scripts/bundle.mjs --strict
+          node scripts/check-bundles.mjs
+
+      - name: Read benchmark pins
+        id: pins
+        if: env.HAS_BENCHMARK_TOKEN == 'true' && hashFiles('images/pins.json') != '' && hashFiles('scripts/check-schemas.mjs') != ''
+        run: |
+          echo "python=$(jq -r .python.sha images/pins.json)" >> "$GITHUB_OUTPUT"
+          echo "matlab=$(jq -r .matlab.sha images/pins.json)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.pins.outputs.python != ''
+        with:
+          repository: knapsack-org/knapsack-benchmark-python
+          ref: ${{ steps.pins.outputs.python }}
+          token: ${{ secrets.BENCHMARK_REPOS_TOKEN }}
+          path: benchmarks/python
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.pins.outputs.matlab != ''
+        with:
+          repository: knapsack-org/knapsack-benchmark-matlab
+          ref: ${{ steps.pins.outputs.matlab }}
+          token: ${{ secrets.BENCHMARK_REPOS_TOKEN }}
+          path: benchmarks/matlab
+          persist-credentials: false
+
+      - name: Algorithm schemas are byte-identical in both benchmarks (PLAN §5)
+        if: steps.pins.outputs.python != ''
+        run: node scripts/check-schemas.mjs benchmarks/python benchmarks/matlab
+
+      - name: gitleaks (CLI binary, checksum-pinned)
+        run: |
+          curl -sSfL -o gitleaks.tgz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  gitleaks.tgz" | sha256sum -c -
+          tar -xzf gitleaks.tgz gitleaks
+          ./gitleaks git --redact --no-banner --exit-code 1 .
+
+      - run: pnpm audit --prod --audit-level high
+
+  terraform:
+    name: terraform fmt + validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      TF_IN_AUTOMATION: "1"
+      TF_INPUT: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: fmt
+        if: hashFiles('infra/**/*.tf') != ''
+        run: terraform fmt -check -recursive infra
+
+      - name: validate
+        if: hashFiles('infra/**/*.tf') != ''
+        run: |
+          for dir in infra/bootstrap infra/prod; do
+            terraform -chdir="$dir" init -backend=false
+            terraform -chdir="$dir" validate
+          done
