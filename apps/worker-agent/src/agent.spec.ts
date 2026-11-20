@@ -115,7 +115,7 @@ describe('runJob', () => {
     job(null);
     const result = await runJob(JOB_URI, deps('ok', new Imds('http://127.0.0.1:9')));
     expect(result).toEqual({ rawKeys: [`runs/${RUN_ID}/python/raw-0.json`, `runs/${RUN_ID}/python/raw-1.json`], processes: 2, vm: null });
-    expect(s3.commandCalls(PutObjectCommand).map((c) => c.args[0].input.Key)).toEqual(result.rawKeys);
+    expect(s3.commandCalls(PutObjectCommand).map((c) => c.args[0].input.Key).sort()).toEqual(result.rawKeys); // parallel uploads
     const all = updates();
     expect(all.every((u) => u.UpdateExpression?.includes('#version = #version + :one'))).toBe(true);
     const start = all[0].ExpressionAttributeValues?.[':env']?.M;
