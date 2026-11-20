@@ -39,6 +39,8 @@ export const orchestratorEnvSchema = commonEnvSchema.extend({
   WORKER_PROCESSES: z.coerce.number().int().min(1).optional(),
   /** Janitor: VMs older than this are terminated (P3). */
   MAX_VM_AGE_MINUTES: z.coerce.number().int().min(1).default(45),
+  /** SNS topic the janitor notifies when it terminates a VM. */
+  ALERT_TOPIC_ARN: z.string().optional(),
 });
 export type OrchestratorEnv = z.infer<typeof orchestratorEnvSchema>;
 
@@ -56,6 +58,8 @@ export const apiEnvSchema = orchestratorEnvSchema.extend({
   OIDC_CLIENT_ID: z.string().min(1).default('knapview-local'),
   /** Directory with catalog.<env>.json (P6). */
   CATALOG_DIR: z.string().min(1).default('libs/catalog'),
+  /** SSM SecureString with the CloudFront origin secret (Q16); unset locally = no check. */
+  ORIGIN_VERIFY_PARAM: z.string().min(1).optional(),
 });
 export type ApiEnv = z.infer<typeof apiEnvSchema>;
 
