@@ -1,0 +1,56 @@
+import { GetParameterCommand, SSMClient } from '@aws-sdk/client-ssm';
+import { BadRequestException } from '@nestjs/common';
+import { mockClient } from 'aws-sdk-client-mock';
+import { PROBLEM_TYPES, ulidSchema } from '@ks/contracts';
+import { toProblemDetails } from '@ks/observability';
+import { bearerToken, originChecker } from './access';
+import { loadCatalog, RequestValidator } from './catalog';
+import { ulid } from './ulid';
+
+const validator = new RequestValidator(loadCatalog('test/fixtures/catalog'));
+const rejected = (body: unknown) => {
+  try {
+    validator.validate(body);
+  } catch (err) {
+    return toProblemDetails(err as BadRequestException);
+  }
+  throw new Error('accepted');
+};
+
+describe('RequestValidator', () => {
+  it('fills defaults and accepts known algorithms with valid config', () => {
+    expect(validator.validate(undefined).environments).toEqual(['matlab', 'python']);
+    expect(validator.validate({ algorithms: ['ilp'], algorithm_config: { ilp: { repeats: 2 }, dp: { repeats: 1 } } }).algorithms).toEqual(['ilp']);
+  });
+
+  it('returns a typed problem with field errors', () => {
+    expect(rejected({ seed: -1 })).toMatchObject({ type: PROBLEM_TYPES.invalidRequest, status: 400, errors: [{ path: 'seed' }] });
+    expect(rejected({ algorithms: ['ilp'], algorithm_config: { bnb: {} } }).errors).toEqual([
+      { path: 'algorithm_config.bnb', message: 'bnb is not a selected algorithm' },
+      { path: 'algorithm_config.bnb', message: 'bnb is not a selected algorithm' },
+    ]);
+    expect(rejected({ algorithm_config: { ilp: { repeats: 9 } } }).errors?.[0].path).toBe('algorithm_config.ilp.repeats');
+    expect(new RequestValidator({}).validate.bind(new RequestValidator({}), {})).toThrow(BadRequestException);
+  });
+});
+
+describe('access helpers', () => {
+  it('makes sortable ULIDs and reads bearer tokens', () => {
+    const [a, b] = [ulid(1_700_000_000_000), ulid(1_700_000_000_001)];
+    expect(ulidSchema.safeParse(a).success).toBe(true);
+    expect(a.slice(0, 10) < b.slice(0, 10)).toBe(true);
+    expect(bearerToken('Bearer abc.def')).toBe('abc.def');
+    expect(bearerToken('Basic abc')).toBeUndefined();
+  });
+
+  it('checks the origin secret from SSM once, and allows everything when unset', async () => {
+    const ssm = mockClient(SSMClient);
+    ssm.on(GetParameterCommand).resolves({ Parameter: { Value: 's3cret' } });
+    const check = originChecker('/knapsack/origin-verify', 'eu-west-3', ssm as unknown as SSMClient);
+    expect(await check('s3cret')).toBe(true);
+    expect(await check('wrong!')).toBe(false);
+    expect(await check(undefined)).toBe(false);
+    expect(ssm.commandCalls(GetParameterCommand)).toHaveLength(1);
+    expect(await originChecker(undefined, 'eu-west-3')(undefined)).toBe(true);
+  });
+});

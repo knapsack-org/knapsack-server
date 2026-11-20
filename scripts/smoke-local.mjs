@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // `pnpm smoke:local`: one 3-instance run through the local API (`pnpm dev:api`, worker images built) with a mock token.
 //   API_BASE (default http://localhost:8095/api/v1), OIDC_ISSUER (default http://localhost:8085/knapsack), ENVS (default matlab,python)
+import { TextDecoder } from 'node:util';
+import { URLSearchParams } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 
 const api = process.env.API_BASE ?? 'http://localhost:8095/api/v1';

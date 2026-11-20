@@ -10,7 +10,7 @@ const http = () => request(t.app.getHttpServer());
 const auth = () => ({ authorization: `Bearer ${t.token}` });
 const post = (body: unknown) => http().post(`${API}/runs`).set(auth()).send(body as object);
 /** Read a whole SSE response as text (supertest does not buffer text/event-stream by default). */
-const text = (res: NodeJS.ReadableStream, cb: (err: Error | null, body: string) => void) => {
+const text = (res: request.Response, cb: (err: Error | null, body: string) => void) => {
   let body = '';
   res.on('data', (c: Buffer) => (body += c.toString()));
   res.on('end', () => cb(null, body));
