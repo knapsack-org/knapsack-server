@@ -1,0 +1,107 @@
+# Worker images (PLAN §13): buildx amd64 + arm64 (QEMU, layer cache in GitHub Actions) for both images, from the
+# benchmark SHAs in images/pins.json. Plan 1 never pushes; plan 2 adds the ECR push. Needs BENCHMARK_REPOS_TOKEN.
+name: images
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths: ["images/**", "apps/worker-agent/**", ".github/workflows/images.yml"]
+  push:
+    branches: [main]
+    paths: ["images/**", "apps/worker-agent/**", ".github/workflows/images.yml"]
+
+permissions: {}
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: worker-${{ matrix.env }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        env: [python, matlab]
+    env:
+      ENV_ID: ${{ matrix.env }}
+      HAS_BENCHMARK_TOKEN: ${{ secrets.BENCHMARK_REPOS_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Inputs
+        id: in
+        run: |
+          if [ ! -f "images/worker-$ENV_ID/Dockerfile" ] || [ ! -f images/pins.json ]; then
+            echo "::notice::images/worker-$ENV_ID/Dockerfile or images/pins.json missing, nothing to build"; exit 0
+          fi
+          if [ "$HAS_BENCHMARK_TOKEN" != "true" ]; then echo "::warning::BENCHMARK_REPOS_TOKEN is not set"; exit 0; fi
+          echo "repo=$(jq -r ".$ENV_ID.repo" images/pins.json)" >> "$GITHUB_OUTPUT"
+          echo "sha=$(jq -r ".$ENV_ID.sha" images/pins.json)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.in.outputs.sha != ''
+        with:
+          repository: ${{ steps.in.outputs.repo }}
+          ref: ${{ steps.in.outputs.sha }}
+          token: ${{ secrets.BENCHMARK_REPOS_TOKEN }}
+          path: benchmarks/${{ matrix.env }}
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        if: steps.in.outputs.sha != ''
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        if: steps.in.outputs.sha != ''
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Bundle the worker-agent (dist/agent.mjs)
+        if: steps.in.outputs.sha != ''
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build:agent
+
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        if: steps.in.outputs.sha != ''
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.in.outputs.sha != ''
+
+      - name: Build amd64 + arm64
+        if: steps.in.outputs.sha != ''
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: images/worker-${{ matrix.env }}/Dockerfile
+          build-contexts: benchmark=benchmarks/${{ matrix.env }}
+          build-args: BENCHMARK_SHA=${{ steps.in.outputs.sha }}
+          platforms: linux/amd64,linux/arm64
+          push: false
+          cache-from: type=gha,scope=worker-${{ matrix.env }}
+          cache-to: type=gha,mode=max,scope=worker-${{ matrix.env }}
+
+      - name: Load amd64 (from cache) for the describe check
+        if: steps.in.outputs.sha != ''
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: images/worker-${{ matrix.env }}/Dockerfile
+          build-contexts: benchmark=benchmarks/${{ matrix.env }}
+          build-args: BENCHMARK_SHA=${{ steps.in.outputs.sha }}
+          platforms: linux/amd64
+          load: true
+          tags: knapsack-worker-${{ matrix.env }}:ci
+          cache-from: type=gha,scope=worker-${{ matrix.env }}
+
+      - name: describe lists the algorithms
+        if: steps.in.outputs.sha != ''
+        run: docker run --rm "knapsack-worker-$ENV_ID:ci" describe | head -c 400
