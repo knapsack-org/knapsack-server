@@ -1,0 +1,34 @@
+# Local stack (PLAN §2 local mapping): `pnpm local:up` / `pnpm local:down`. Images pinned by version or digest (decisions D2).
+services:
+  dynamodb-local:
+    image: amazon/dynamodb-local:3.3.2
+    command: ["-jar", "DynamoDBLocal.jar", "-inMemory", "-sharedDb"]
+    ports:
+      - "8001:8000"
+
+  # Docker Hub's minio/minio is gone; Chainguard publishes MinIO (RELEASE.2026-11-16) as :latest only, so pin the digest.
+  # Default credentials minioadmin/minioadmin (local only). Clients use path-style URLs (forcePathStyle).
+  minio:
+    image: cgr.dev/chainguard/minio@sha256:e9cf6b99c226e9539ed0f14b6f00e37b07da153c7ba1f4f8709c807574b471ec
+    command: ["server", "/data", "--address", ":9000", "--console-address", ":9001"]
+    user: "0:0" # named volume is root-owned; the image's default user 65532 cannot write it
+    ports:
+      - "9100:9000"
+      - "9101:9001"
+    volumes:
+      - minio-data:/data
+
+  # Local OIDC issuer for Knapview + JwtGuard (P4): issuer http://localhost:8085/knapsack, code + PKCE, interactive login.
+  mock-oauth2:
+    image: ghcr.io/navikt/mock-oauth2-server:7.0.1
+    environment:
+      SERVER_PORT: "8085"
+      JSON_CONFIG: >-
+        {"interactiveLogin": true, "tokenCallbacks": [{"issuerId": "knapsack", "tokenExpiry": 3600,
+        "requestMappings": [{"requestParam": "grant_type", "match": "*",
+        "claims": {"sub": "local-user", "aud": ["knapsack"], "client_id": "knapview-local", "token_use": "access"}}]}]}
+    ports:
+      - "8085:8085"
+
+volumes:
+  minio-data:

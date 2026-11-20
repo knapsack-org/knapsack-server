@@ -1,0 +1,52 @@
+import { z } from 'zod';
+import { ulidSchema } from './common';
+import { runStatusSchema } from './run';
+
+export const API_PREFIX = '/api/v1';
+
+/** RFC 9457 body of every error response (copied from NB contracts). */
+export const problemDetailsSchema = z.object({
+  type: z.string(),
+  title: z.string(),
+  status: z.number().int(),
+  detail: z.string().nullable().optional(),
+  instance: z.string().optional(),
+  correlationId: z.string().optional(),
+  errors: z.array(z.object({ path: z.string(), message: z.string() })).optional(),
+});
+export type ProblemDetails = z.infer<typeof problemDetailsSchema>;
+
+/** Problem `type`s with a meaning of their own (PLAN §4); every other error is `about:blank`. */
+export const PROBLEM_TYPES = {
+  invalidRequest: 'urn:knapsack:problem:invalid-request',
+  queueFull: 'urn:knapsack:problem:queue-full',
+  runsDisabled: 'urn:knapsack:problem:runs-disabled',
+  notCancellable: 'urn:knapsack:problem:not-cancellable',
+} as const;
+
+/** `POST /api/v1/runs` → 202. */
+export const createRunResponseSchema = z.strictObject({ runId: ulidSchema, status: runStatusSchema });
+export type CreateRunResponse = z.infer<typeof createRunResponseSchema>;
+
+/** `GET /api/v1/runs/{id}/events` (P5, PLAN §8): `run` = full PublicRun on each version change, `end` on a terminal status. */
+export const SSE_EVENTS = { run: 'run', end: 'end' } as const;
+export const SSE_HEARTBEAT_MS = 15_000;
+export const STATUS_POLL_MS = 1_000;
+
+export const CACHE_CONTROL = {
+  noStore: 'no-store',
+  /** Runs and result files (Q39). */
+  privateNoStore: 'private, no-store',
+} as const;
+
+export const SECURITY_HEADERS = {
+  'strict-transport-security': 'max-age=31536000; includeSubDomains',
+  'x-content-type-options': 'nosniff',
+  'x-frame-options': 'DENY',
+  'referrer-policy': 'strict-origin-when-cross-origin',
+} as const;
+export const CONTENT_SECURITY_POLICY = "default-src 'none'; frame-ancestors 'none'";
+
+export const CORRELATION_HEADER = 'x-correlation-id';
+/** CloudFront → origin secret from SSM (Q16, P5). */
+export const ORIGIN_VERIFY_HEADER = 'x-origin-verify';
