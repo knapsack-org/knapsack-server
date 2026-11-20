@@ -1,0 +1,196 @@
+import { ConditionalCheckFailedException, TransactionCanceledException } from '@aws-sdk/client-dynamodb';
+import { DeleteCommand, GetCommand, PutCommand, QueryCommand, TransactWriteCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import { keys, PHASES, type Run, type RunList, type RunListEntry } from '@ks/contracts';
+
+const isConflict = (err: unknown) => err instanceof ConditionalCheckFailedException || err instanceof TransactionCanceledException;
+
+/** Seconds per finished phase (Server runs table, W-03). */
+export function phaseSeconds(phases: Run['phases']): RunListEntry['phasesSeconds'] {
+  const out: RunListEntry['phasesSeconds'] = {};
+  for (const p of PHASES) {
+    const span = phases[p];
+    if (span?.end) out[p] = Math.max(0, (Date.parse(span.end) - Date.parse(span.start)) / 1000);
+  }
+  return out;
+}
+
+export function listEntry(run: Run): RunListEntry {
+  return {
+    runId: run.runId,
+    createdAt: run.createdAt,
+    status: run.status,
+    environments: run.request.environments,
+    instanceCount: run.request.instances.count,
+    algorithms: run.request.algorithms ?? [],
+    phasesSeconds: phaseSeconds(run.phases),
+  };
+}
+
+const encodeCursor = (key: Record<string, unknown> | undefined) => (key ? Buffer.from(JSON.stringify(key)).toString('base64url') : null);
+function decodeCursor(cursor: string | undefined): Record<string, unknown> | undefined {
+  if (!cursor) return undefined;
+  try {
+    const key = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as Record<string, unknown>;
+    if (key.PK !== keys.RUNS_PK || typeof key.SK !== 'string') throw new Error('bad cursor');
+    return { PK: key.PK, SK: key.SK };
+  } catch {
+    throw new InvalidCursorError();
+  }
+}
+
+export class InvalidCursorError extends Error {
+  constructor() {
+    super('invalid cursor');
+    this.name = 'InvalidCursorError';
+  }
+}
+
+/** Single-table access for runs, the list, the queue, the lock and the kill switch (PLAN §4). */
+export class RunRepository {
+  constructor(
+    readonly doc: DynamoDBDocumentClient,
+    readonly table: string,
+  ) {}
+
+  private metaKey = (runId: string) => ({ PK: keys.runPk(runId), SK: keys.META_SK });
+  private listRow = (run: Run) => ({ PK: keys.RUNS_PK, SK: keys.runsSk(run.createdAt, run.runId), ...listEntry(run) });
+
+  /** META + list row, plus a queue row when the run is queued; fails if the run exists. */
+  async create(run: Run): Promise<void> {
+    await this.doc.send(
+      new TransactWriteCommand({
+        TransactItems: [
+          { Put: { TableName: this.table, Item: { ...this.metaKey(run.runId), ...run }, ConditionExpression: 'attribute_not_exists(PK)' } },
+          { Put: { TableName: this.table, Item: this.listRow(run) } },
+          ...(run.status === 'queued' ? [{ Put: { TableName: this.table, Item: { PK: keys.QUEUE_PK, SK: keys.queueSk(run.createdAt, run.runId), runId: run.runId } } }] : []),
+        ],
+      }),
+    );
+  }
+
+  async get(runId: string): Promise<Run | undefined> {
+    const res = await this.doc.send(new GetCommand({ TableName: this.table, Key: this.metaKey(runId), ConsistentRead: true }));
+    if (!res.Item) return undefined;
+    const { PK: _pk, SK: _sk, ...run } = res.Item;
+    return run as Run;
+  }
+
+  /**
+   * Optimistic read-modify-write: `change` gets the current run and returns the next one (or undefined to skip).
+   * The write bumps `version` and is conditional on the version read, so concurrent writers (the worker-agent's
+   * progress UpdateItem included) retry instead of overwriting each other.
+   */
+  async update(runId: string, change: (run: Run) => Run | undefined, attempts = 10): Promise<Run | undefined> {
+    for (let i = 0; i < attempts; i++) {
+      const current = await this.get(runId);
+      if (!current) return undefined;
+      const next = change(structuredClone(current));
+      if (!next) return current;
+      const run: Run = { ...next, version: current.version + 1 };
+      try {
+        await this.doc.send(
+          new TransactWriteCommand({
+            TransactItems: [
+              {
+                Put: {
+                  TableName: this.table,
+                  Item: { ...this.metaKey(runId), ...run },
+                  ConditionExpression: 'version = :v',
+                  ExpressionAttributeValues: { ':v': current.version },
+                },
+              },
+              { Put: { TableName: this.table, Item: this.listRow(run) } },
+            ],
+          }),
+        );
+        return run;
+      } catch (err) {
+        if (!isConflict(err)) throw err;
+      }
+    }
+    throw new Error(`run ${runId}: too many concurrent updates`);
+  }
+
+  async list(limit: number, cursor?: string): Promise<RunList> {
+    const res = await this.doc.send(
+      new QueryCommand({
+        TableName: this.table,
+        KeyConditionExpression: 'PK = :pk',
+        ExpressionAttributeValues: { ':pk': keys.RUNS_PK },
+        ScanIndexForward: false,
+        Limit: limit,
+        ExclusiveStartKey: decodeCursor(cursor),
+      }),
+    );
+    const items = (res.Items ?? []).map(({ PK: _pk, SK: _sk, ...entry }) => entry as RunListEntry);
+    return { items, nextCursor: encodeCursor(res.LastEvaluatedKey) };
+  }
+
+  async queuedCount(): Promise<number> {
+    const res = await this.doc.send(
+      new QueryCommand({ TableName: this.table, KeyConditionExpression: 'PK = :pk', ExpressionAttributeValues: { ':pk': keys.QUEUE_PK }, Select: 'COUNT' }),
+    );
+    return res.Count ?? 0;
+  }
+
+  async dequeue(run: Pick<Run, 'runId' | 'createdAt'>): Promise<void> {
+    await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { PK: keys.QUEUE_PK, SK: keys.queueSk(run.createdAt, run.runId) } }));
+  }
+
+  /** At most one active run (Q11): conditional put, idempotent for the holder. */
+  async acquireLock(runId: string): Promise<boolean> {
+    try {
+      await this.doc.send(
+        new PutCommand({
+          TableName: this.table,
+          Item: { PK: keys.LOCK_PK, SK: keys.LOCK_SK, runId },
+          ConditionExpression: 'attribute_not_exists(PK) OR runId = :id',
+          ExpressionAttributeValues: { ':id': runId },
+        }),
+      );
+      return true;
+    } catch (err) {
+      if (isConflict(err)) return false;
+      throw err;
+    }
+  }
+
+  /** Release only when `runId` holds the lock; true when it was released. */
+  async releaseLock(runId: string): Promise<boolean> {
+    try {
+      await this.doc.send(
+        new DeleteCommand({ TableName: this.table, Key: { PK: keys.LOCK_PK, SK: keys.LOCK_SK }, ConditionExpression: 'runId = :id', ExpressionAttributeValues: { ':id': runId } }),
+      );
+      return true;
+    } catch (err) {
+      if (isConflict(err)) return false;
+      throw err;
+    }
+  }
+
+  async activeRunId(): Promise<string | undefined> {
+    const res = await this.doc.send(new GetCommand({ TableName: this.table, Key: { PK: keys.LOCK_PK, SK: keys.LOCK_SK }, ConsistentRead: true }));
+    return res.Item?.runId as string | undefined;
+  }
+
+  /** Oldest queued run that got the lock (removed from the queue), or undefined when none is queued or one is active. */
+  async claimNext(): Promise<string | undefined> {
+    const res = await this.doc.send(
+      new QueryCommand({ TableName: this.table, KeyConditionExpression: 'PK = :pk', ExpressionAttributeValues: { ':pk': keys.QUEUE_PK }, Limit: 1, ConsistentRead: true }),
+    );
+    const row = res.Items?.[0];
+    if (!row || !(await this.acquireLock(row.runId as string))) return undefined;
+    await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { PK: row.PK, SK: row.SK } }));
+    return row.runId as string;
+  }
+
+  /** Kill switch (cost-guard): absent = enabled. */
+  async runsEnabled(): Promise<boolean> {
+    const res = await this.doc.send(new GetCommand({ TableName: this.table, Key: { PK: keys.CONFIG_PK, SK: keys.RUNS_ENABLED_SK } }));
+    return res.Item?.enabled !== false;
+  }
+
+  async setRunsEnabled(enabled: boolean): Promise<void> {
+    await this.doc.send(new PutCommand({ TableName: this.table, Item: { PK: keys.CONFIG_PK, SK: keys.RUNS_ENABLED_SK, enabled } }));
+  }
+}

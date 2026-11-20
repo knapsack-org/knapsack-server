@@ -1,0 +1,206 @@
+{
+  "project": "knapsack-benchmark-matlab",
+  "environment": {
+    "interpreter": "GNU Octave",
+    "version": "11.3.0",
+    "computer": "x86_64-w64-mingw32",
+    "process_memory_available": true,
+    "algorithms": {
+      "ilp": {
+        "solver": "glpk"
+      }
+    }
+  },
+  "algorithms": [
+    {
+      "id": "bnb",
+      "label": "Branch and Bound (Dantzig Bound, Depth-First)",
+      "description": "Exact depth-first search over take/skip decisions, items sorted by value/weight; a node is pruned when its Dantzig bound (LP relaxation) cannot beat the best packing found, starting from the greedy packing.",
+      "short_label": "BnB",
+      "exact": true,
+      "reference": false,
+      "config": {
+        "max_nodes": 5000000,
+        "repeats": 1
+      }
+    },
+    {
+      "id": "dp",
+      "label": "Dynamic Programming 0-1",
+      "description": "Exact table of the best value for the first i items and every capacity up to C, built row by row in O(n*C) time and memory; its optimum is the reference of the benchmark.",
+      "short_label": "DP",
+      "exact": true,
+      "reference": true,
+      "config": {
+        "repeats": 5
+      }
+    },
+    {
+      "id": "ilp",
+      "label": "Integer Linear Programming (glpk)",
+      "description": "Exact integer linear program: maximise the packed value subject to the capacity, with binary variables, solved by a MILP solver (glpk or intlinprog in MATLAB, HiGHS in Python).",
+      "short_label": "ILP",
+      "exact": true,
+      "reference": false,
+      "config": {
+        "repeats": 3
+      }
+    },
+    {
+      "id": "qubo",
+      "label": "QUBO + Tabu Search (slack-optimal)",
+      "description": "Heuristic: the knapsack written as a QUBO (capacity as a squared penalty with a binary-encoded slack), minimised by a multi-start tabu search, then decoded and repaired if infeasible.",
+      "short_label": "QUBO",
+      "exact": false,
+      "reference": false,
+      "config": {
+        "penalty": "auto",
+        "tabu": {
+          "mode": "slack-optimal",
+          "restarts": 20,
+          "max_iter_factor": 100,
+          "stall_factor": 20,
+          "tenure_min": 10
+        },
+        "repeats": 1
+      }
+    },
+    {
+      "id": "qubo_chz",
+      "label": "QUBO CHZ + Tabu Search (slack-optimal)",
+      "description": "Independent copy of QUBO + Tabu Search with its own modules and settings, to be modified for experiments without touching qubo.",
+      "short_label": "QUBO CHZ",
+      "exact": false,
+      "reference": false,
+      "config": {
+        "penalty": "auto",
+        "seed_offset": 0,
+        "tabu": {
+          "mode": "slack-optimal",
+          "restarts": 20,
+          "max_iter_factor": 100,
+          "stall_factor": 20,
+          "tenure_min": 10
+        },
+        "repeats": 1
+      }
+    }
+  ],
+  "algorithm_schemas": {
+    "bnb": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "entry": {
+        "type": "object"
+      },
+      "details": {
+        "type": "object"
+      },
+      "config": {
+        "type": "object",
+        "required": [
+          "repeats"
+        ],
+        "properties": {
+          "repeats": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    "dp": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "entry": {
+        "type": "object"
+      },
+      "details": {
+        "type": "object"
+      },
+      "config": {
+        "type": "object",
+        "required": [
+          "repeats"
+        ],
+        "properties": {
+          "repeats": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "ilp": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "entry": {
+        "type": "object"
+      },
+      "details": {
+        "type": "object"
+      },
+      "config": {
+        "type": "object",
+        "required": [
+          "repeats"
+        ],
+        "properties": {
+          "repeats": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    "qubo": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "entry": {
+        "type": "object"
+      },
+      "details": {
+        "type": "object"
+      },
+      "config": {
+        "type": "object",
+        "required": [
+          "repeats"
+        ],
+        "properties": {
+          "repeats": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    "qubo_chz": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "entry": {
+        "type": "object"
+      },
+      "details": {
+        "type": "object"
+      },
+      "config": {
+        "type": "object",
+        "required": [
+          "repeats"
+        ],
+        "properties": {
+          "repeats": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5
+          }
+        },
+        "additionalProperties": true
+      }
+    }
+  }
+}

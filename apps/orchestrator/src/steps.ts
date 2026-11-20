@@ -1,0 +1,140 @@
+import type { Logger } from '@aws-lambda-powertools/logger';
+import type { OrchestratorEnv } from '@ks/config';
+import { isTerminalStatus, s3Keys, type EnvProgress, type Environment, type Run, type Vm, type WorkerJob } from '@ks/contracts';
+import { nowIso, type Stores } from '@ks/persistence';
+import { instancesKeyOf } from '../../instances/src/instance-step';
+import type { WorkerLauncher } from './launchers';
+
+/** Starts and stops run executions: Step Functions on AWS, the in-process LocalRunner locally (PLAN §6 ports). */
+export interface RunStarter {
+  /** Start the run; returns the execution ARN when there is one. */
+  start(runId: string): Promise<string | undefined>;
+  stop(run: Run): Promise<void>;
+}
+
+export interface Deps extends Stores {
+  config: OrchestratorEnv;
+  launcher: WorkerLauncher;
+  starter: RunStarter;
+  log: Pick<Logger, 'info' | 'warn' | 'error'>;
+}
+
+export class RunCancelledError extends Error {
+  constructor(runId: string) {
+    super(`run ${runId} is no longer active`);
+    this.name = 'RunCancelled';
+  }
+}
+
+export class NotCancellableError extends Error {
+  constructor(readonly status: Run['status']) {
+    super(`a ${status} run cannot be cancelled`);
+    this.name = 'NotCancellable';
+  }
+}
+
+const freshEnv = (total: number): EnvProgress => ({
+  state: 'booting',
+  vm: null,
+  processes: null,
+  instancesDone: 0,
+  instancesTotal: total,
+  currentAlgorithm: null,
+  startedAt: null,
+  etaSeconds: null,
+});
+
+/** State `Prepare`: (re)assert the lock, status `preparing`, close `queued`, open `instances`. */
+export async function prepare(d: Deps, runId: string): Promise<{ runId: string; envs: Environment[] }> {
+  if (!(await d.repo.acquireLock(runId))) throw new Error(`run ${runId}: another run holds the lock`);
+  const now = nowIso();
+  const run = await d.repo.update(runId, (r) =>
+    r.status === 'queued' || r.status === 'preparing'
+      ? { ...r, status: 'preparing', phases: { ...r.phases, queued: { start: r.phases.queued?.start ?? r.createdAt, end: now }, instances: { start: now, end: null } } }
+      : undefined,
+  );
+  if (!run || run.status !== 'preparing') throw new RunCancelledError(runId);
+  return { runId, envs: run.request.environments };
+}
+
+/** State `StartWorker`: job.json with the task token, env `booting`, then a VM or a container (PLAN §6). */
+export async function startWorker(d: Deps, runId: string, env: Environment, taskToken: string | null, market: Vm['market'] = 'spot'): Promise<Vm | null> {
+  const run = await d.repo.get(runId);
+  if (!run || isTerminalStatus(run.status)) throw new RunCancelledError(runId);
+  const job: WorkerJob = {
+    runId,
+    env,
+    request: run.request,
+    instancesKey: instancesKeyOf(run.request),
+    processes: d.config.WORKER_PROCESSES ?? null,
+    taskToken,
+    table: d.config.TABLE_NAME,
+    bucket: d.config.BUCKET_NAME,
+  };
+  const jobKey = s3Keys.job(runId, env);
+  await d.store.putJson(jobKey, job);
+  const now = nowIso();
+  await d.repo.update(runId, (r) =>
+    isTerminalStatus(r.status)
+      ? undefined
+      : {
+          ...r,
+          status: r.status === 'preparing' ? 'starting' : r.status,
+          phases: { ...r.phases, boot: r.phases.boot ?? { start: now, end: null } },
+          envs: { ...r.envs, [env]: freshEnv(r.request.instances.count) },
+        },
+  );
+  const vm = await d.launcher.launch({ runId, env, jobUri: `s3://${d.config.BUCKET_NAME}/${jobKey}`, market });
+  if (vm) await d.repo.update(runId, (r) => (r.envs[env] ? { ...r, envs: { ...r.envs, [env]: { ...r.envs[env], vm } } } : undefined));
+  return vm;
+}
+
+/** Start queued runs while the lock is free; a run whose start fails is failed (and the next one tried). */
+export async function startNext(d: Deps): Promise<string | undefined> {
+  if (!(await d.repo.runsEnabled())) return undefined;
+  const runId = await d.repo.claimNext();
+  if (!runId) return undefined;
+  try {
+    const executionArn = await d.starter.start(runId);
+    if (executionArn) await d.repo.update(runId, (r) => ({ ...r, executionArn }));
+  } catch (err) {
+    d.log.error('could not start run', { runId, error: err as Error });
+    await fail(d, runId, { code: 'StartFailed', message: String((err as Error).message ?? err) });
+  }
+  return runId;
+}
+
+async function release(d: Deps, runId: string): Promise<void> {
+  if (await d.repo.releaseLock(runId)) await startNext(d);
+}
+
+/** State `Finish`: status `succeeded`, close `output`, release the lock, start the oldest queued run. */
+export async function finish(d: Deps, runId: string): Promise<void> {
+  const now = nowIso();
+  await d.repo.update(runId, (r) =>
+    isTerminalStatus(r.status) ? undefined : { ...r, status: 'succeeded', phases: { ...r.phases, output: { start: r.phases.output?.start ?? now, end: now } } },
+  );
+  await release(d, runId);
+}
+
+/** State `Fail` (Catch of every state): stop the workers, status `failed`, release the lock. */
+export async function fail(d: Deps, runId: string, error: { code: string; message: string }): Promise<void> {
+  await d.launcher.stop(runId).catch((err: unknown) => d.log.error('could not stop workers', { runId, error: err as Error }));
+  await d.repo.update(runId, (r) => (isTerminalStatus(r.status) ? undefined : { ...r, status: 'failed', error }));
+  await release(d, runId);
+}
+
+/** `POST /runs/{id}/cancel` (Q37): a queued run leaves the queue; an active one is stopped. */
+export async function cancel(d: Deps, runId: string): Promise<Run | undefined> {
+  const run = await d.repo.get(runId);
+  if (!run) return undefined;
+  if (isTerminalStatus(run.status)) throw new NotCancellableError(run.status);
+  if (run.status === 'queued') await d.repo.dequeue(run);
+  else {
+    await d.starter.stop(run).catch((err: unknown) => d.log.warn('could not stop the execution', { runId, error: err as Error }));
+    await d.launcher.stop(runId);
+  }
+  const updated = await d.repo.update(runId, (r) => (isTerminalStatus(r.status) ? undefined : { ...r, status: 'cancelled' }));
+  await release(d, runId);
+  return updated;
+}
