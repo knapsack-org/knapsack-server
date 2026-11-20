@@ -3,7 +3,7 @@
 // Terraform zips each dist/lambdas/<app> directory with archive_file (infra/modules/lambda).
 //   node scripts/bundle.mjs [app ...] [--strict]   --strict fails when an entry was not emitted (CI)
 import { build } from 'esbuild';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -92,6 +92,15 @@ for (const [app, entry] of Object.entries(LAMBDAS)) {
     if (leaked.length) {
       console.error(`${app}: platform bundle pulled in Nest/Express code, e.g. ${leaked[0]}`);
       failed = true;
+    }
+  }
+  // The api serves GET /api/v1/algorithms from CATALOG_DIR=/var/task/catalog (D10).
+  if (app === 'api') {
+    const catalog = join(root, 'libs', 'catalog');
+    if (existsSync(catalog)) cpSync(catalog, join(outdir, 'catalog'), { recursive: true });
+    else {
+      console.warn(`${strict ? 'missing' : 'skip'} api catalog: libs/catalog not found (pnpm catalog)`);
+      failed ||= strict;
     }
   }
   const js = result.metafile.outputs[Object.keys(result.metafile.outputs).find((k) => k.endsWith('index.js'))]?.bytes ?? 0;

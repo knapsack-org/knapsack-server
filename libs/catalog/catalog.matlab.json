@@ -1,0 +1,1273 @@
+{
+  "project": "knapsack-benchmark-matlab",
+  "environment": {
+    "interpreter": "GNU Octave",
+    "version": "11.3.0",
+    "computer": "x86_64-pc-linux-gnu",
+    "process_memory_available": true,
+    "algorithms": {
+      "ilp": {
+        "solver": "glpk"
+      }
+    }
+  },
+  "algorithms": [
+    {
+      "id": "bnb",
+      "label": "Branch and Bound (Dantzig Bound, Depth-First)",
+      "description": "Exact depth-first search over take/skip decisions, items sorted by value/weight; a node is pruned when its Dantzig bound (LP relaxation) cannot beat the best packing found, starting from the greedy packing.",
+      "short_label": "BnB",
+      "exact": true,
+      "reference": false,
+      "config": {
+        "max_nodes": 5000000,
+        "repeats": 1
+      }
+    },
+    {
+      "id": "dp",
+      "label": "Dynamic Programming 0-1",
+      "description": "Exact table of the best value for the first i items and every capacity up to C, built row by row in O(n*C) time and memory; its optimum is the reference of the benchmark.",
+      "short_label": "DP",
+      "exact": true,
+      "reference": true,
+      "config": {
+        "repeats": 5
+      }
+    },
+    {
+      "id": "fptas",
+      "label": "FPTAS (Profit Scaling)",
+      "description": "Values are scaled down by epsilon*vmax/n and a minimum-weight table over the scaled profits is filled; the packing found is at least (1 - epsilon) times the optimum.",
+      "short_label": "FPTAS",
+      "exact": false,
+      "reference": false,
+      "config": {
+        "epsilon": 0.1,
+        "repeats": 5
+      }
+    },
+    {
+      "id": "ga",
+      "label": "Genetic Algorithm (Greedy Repair)",
+      "description": "Population of bit strings evolved by tournament selection, uniform crossover and bit-flip mutation; every child is repaired by dropping the lowest value/weight items and refilling by ratio, one elite is kept.",
+      "short_label": "GA",
+      "exact": false,
+      "reference": false,
+      "config": {
+        "pop_size": 30,
+        "generations": 50,
+        "tournament": 2,
+        "crossover_rate": 0.9,
+        "mutation_factor": 1,
+        "repeats": 1
+      }
+    },
+    {
+      "id": "greedy",
+      "label": "Greedy by Value/Weight Ratio + Best Single Item",
+      "description": "Takes the items in decreasing value/weight order while they fit, then returns the better of that packing and the most valuable single item; one pass of O(n log n), at least half of the optimum.",
+      "short_label": "Greedy",
+      "exact": false,
+      "reference": false,
+      "config": {
+        "repeats": 20
+      }
+    },
+    {
+      "id": "ilp",
+      "label": "Integer Linear Programming (glpk)",
+      "description": "Exact integer linear program: maximise the packed value subject to the capacity, with binary variables, solved by a MILP solver (glpk or intlinprog in MATLAB, HiGHS in Python).",
+      "short_label": "ILP",
+      "exact": true,
+      "reference": false,
+      "config": {
+        "repeats": 3
+      }
+    },
+    {
+      "id": "ising",
+      "label": "Ising Hamiltonian + Simulated Annealing",
+      "description": "The penalty/slack QUBO rewritten as an Ising Hamiltonian on n + K spins and minimised by single-spin-flip annealing; the best spins are decoded and repaired if overweight.",
+      "short_label": "Ising",
+      "exact": false,
+      "reference": false,
+      "config": {
+        "penalty": "auto",
+        "restarts": 5,
+        "steps_factor": 2000,
+        "t0_factor": 100,
+        "t_end_factor": 1,
+        "repeats": 1
+      }
+    },
+    {
+      "id": "qubo",
+      "label": "QUBO + Tabu Search (slack-optimal)",
+      "description": "Heuristic: the knapsack written as a QUBO (capacity as a squared penalty with a binary-encoded slack), minimised by a multi-start tabu search, then decoded and repaired if infeasible.",
+      "short_label": "QUBO",
+      "exact": false,
+      "reference": false,
+      "config": {
+        "penalty": "auto",
+        "tabu": {
+          "mode": "slack-optimal",
+          "restarts": 20,
+          "max_iter_factor": 100,
+          "stall_factor": 20,
+          "tenure_min": 10
+        },
+        "repeats": 1
+      }
+    },
+    {
+      "id": "qubo_chz",
+      "label": "QUBO CHZ + Tabu Search (slack-optimal)",
+      "description": "Independent copy of QUBO + Tabu Search with its own modules and settings, to be modified for experiments without touching qubo.",
+      "short_label": "QUBO CHZ",
+      "exact": false,
+      "reference": false,
+      "config": {
+        "penalty": "auto",
+        "seed_offset": 0,
+        "tabu": {
+          "mode": "slack-optimal",
+          "restarts": 20,
+          "max_iter_factor": 100,
+          "stall_factor": 20,
+          "tenure_min": 10
+        },
+        "repeats": 1
+      }
+    },
+    {
+      "id": "sa",
+      "label": "Simulated Annealing",
+      "description": "Random single-item flips accepted with probability exp(-dE/T) on the penalised energy -V + P*max(0, W-C)^2, with a geometric cooling and several restarts; returns the best feasible packing seen.",
+      "short_label": "SA",
+      "exact": false,
+      "reference": false,
+      "config": {
+        "penalty": "auto",
+        "restarts": 10,
+        "steps_factor": 500,
+        "t0_factor": 1,
+        "t_end_factor": 0.01,
+        "repeats": 1
+      }
+    }
+  ],
+  "algorithm_schemas": {
+    "bnb": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "entry": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "label",
+          "description",
+          "short_label",
+          "exact",
+          "reference",
+          "config"
+        ],
+        "properties": {
+          "id": {
+            "enum": [
+              "bnb"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "short_label": {
+            "type": "string"
+          },
+          "exact": {
+            "type": "boolean"
+          },
+          "reference": {
+            "type": "boolean"
+          },
+          "config": {
+            "type": "object"
+          }
+        }
+      },
+      "config": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "max_nodes",
+          "repeats"
+        ],
+        "properties": {
+          "max_nodes": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "repeats": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "details": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "nodes",
+          "node_limit",
+          "node_limit_reached"
+        ],
+        "properties": {
+          "nodes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "node_limit": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "node_limit_reached": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "dp": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "entry": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "label",
+          "description",
+          "short_label",
+          "exact",
+          "reference",
+          "config"
+        ],
+        "properties": {
+          "id": {
+            "enum": [
+              "dp"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "short_label": {
+            "type": "string"
+          },
+          "exact": {
+            "type": "boolean"
+          },
+          "reference": {
+            "type": "boolean"
+          },
+          "config": {
+            "type": "object"
+          }
+        }
+      },
+      "config": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "repeats"
+        ],
+        "properties": {
+          "repeats": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "details": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "table_cells"
+        ],
+        "properties": {
+          "table_cells": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "fptas": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "entry": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "label",
+          "description",
+          "short_label",
+          "exact",
+          "reference",
+          "config"
+        ],
+        "properties": {
+          "id": {
+            "enum": [
+              "fptas"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "short_label": {
+            "type": "string"
+          },
+          "exact": {
+            "type": "boolean"
+          },
+          "reference": {
+            "type": "boolean"
+          },
+          "config": {
+            "type": "object"
+          }
+        }
+      },
+      "config": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "epsilon",
+          "repeats"
+        ],
+        "properties": {
+          "epsilon": {
+            "type": "number",
+            "minimum": 0
+          },
+          "repeats": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "details": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "epsilon",
+          "scale",
+          "scaled_profit_total",
+          "table_cells"
+        ],
+        "properties": {
+          "epsilon": {
+            "type": "number",
+            "minimum": 0
+          },
+          "scale": {
+            "type": "number",
+            "minimum": 0
+          },
+          "scaled_profit_total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "table_cells": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "ga": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "entry": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "label",
+          "description",
+          "short_label",
+          "exact",
+          "reference",
+          "config"
+        ],
+        "properties": {
+          "id": {
+            "enum": [
+              "ga"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "short_label": {
+            "type": "string"
+          },
+          "exact": {
+            "type": "boolean"
+          },
+          "reference": {
+            "type": "boolean"
+          },
+          "config": {
+            "type": "object"
+          }
+        }
+      },
+      "config": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "pop_size",
+          "generations",
+          "tournament",
+          "crossover_rate",
+          "mutation_factor",
+          "repeats"
+        ],
+        "properties": {
+          "pop_size": {
+            "type": "integer",
+            "minimum": 2
+          },
+          "generations": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "tournament": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "crossover_rate": {
+            "type": "number",
+            "minimum": 0
+          },
+          "mutation_factor": {
+            "type": "number",
+            "minimum": 0
+          },
+          "repeats": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "details": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "evaluations",
+          "generations"
+        ],
+        "properties": {
+          "evaluations": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "generations": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "greedy": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "entry": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "label",
+          "description",
+          "short_label",
+          "exact",
+          "reference",
+          "config"
+        ],
+        "properties": {
+          "id": {
+            "enum": [
+              "greedy"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "short_label": {
+            "type": "string"
+          },
+          "exact": {
+            "type": "boolean"
+          },
+          "reference": {
+            "type": "boolean"
+          },
+          "config": {
+            "type": "object"
+          }
+        }
+      },
+      "config": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "repeats"
+        ],
+        "properties": {
+          "repeats": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "details": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "greedy_value",
+          "single_value",
+          "chose_single"
+        ],
+        "properties": {
+          "greedy_value": {
+            "type": "number",
+            "minimum": 0
+          },
+          "single_value": {
+            "type": "number",
+            "minimum": 0
+          },
+          "chose_single": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "ilp": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "entry": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "label",
+          "description",
+          "short_label",
+          "exact",
+          "reference",
+          "config"
+        ],
+        "properties": {
+          "id": {
+            "enum": [
+              "ilp"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "short_label": {
+            "type": "string"
+          },
+          "exact": {
+            "type": "boolean"
+          },
+          "reference": {
+            "type": "boolean"
+          },
+          "config": {
+            "type": "object"
+          }
+        }
+      },
+      "config": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "repeats"
+        ],
+        "properties": {
+          "repeats": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "details": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "solver",
+          "status"
+        ],
+        "properties": {
+          "solver": {
+            "enum": [
+              "intlinprog",
+              "glpk",
+              "scipy.optimize.milp (HiGHS)"
+            ]
+          },
+          "status": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "mip_gap": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "ising": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "entry": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "label",
+          "description",
+          "short_label",
+          "exact",
+          "reference",
+          "config"
+        ],
+        "properties": {
+          "id": {
+            "enum": [
+              "ising"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "short_label": {
+            "type": "string"
+          },
+          "exact": {
+            "type": "boolean"
+          },
+          "reference": {
+            "type": "boolean"
+          },
+          "config": {
+            "type": "object"
+          }
+        }
+      },
+      "config": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "penalty",
+          "restarts",
+          "steps_factor",
+          "t0_factor",
+          "t_end_factor",
+          "repeats"
+        ],
+        "properties": {
+          "penalty": {
+            "type": [
+              "string",
+              "number"
+            ]
+          },
+          "restarts": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "steps_factor": {
+            "type": "number",
+            "minimum": 0
+          },
+          "t0_factor": {
+            "type": "number",
+            "minimum": 0
+          },
+          "t_end_factor": {
+            "type": "number",
+            "minimum": 0
+          },
+          "repeats": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "details": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "penalty",
+          "variables",
+          "slack_bits",
+          "model_memory_bytes",
+          "energy",
+          "proposals",
+          "accepted",
+          "raw_items",
+          "raw_value",
+          "raw_weight",
+          "feasible_before_repair",
+          "repaired",
+          "build_time_s",
+          "solve_time_s",
+          "decode_time_s"
+        ],
+        "properties": {
+          "penalty": {
+            "type": "number"
+          },
+          "variables": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "slack_bits": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "model_memory_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "energy": {
+            "type": "number"
+          },
+          "proposals": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "accepted": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "raw_items": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "raw_value": {
+            "type": "number"
+          },
+          "raw_weight": {
+            "type": "number"
+          },
+          "feasible_before_repair": {
+            "type": "boolean"
+          },
+          "repaired": {
+            "type": "boolean"
+          },
+          "build_time_s": {
+            "type": "number",
+            "minimum": 0
+          },
+          "solve_time_s": {
+            "type": "number",
+            "minimum": 0
+          },
+          "decode_time_s": {
+            "type": "number",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "qubo": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "entry": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "label",
+          "description",
+          "short_label",
+          "exact",
+          "reference",
+          "config"
+        ],
+        "properties": {
+          "id": {
+            "enum": [
+              "qubo"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "short_label": {
+            "type": "string"
+          },
+          "exact": {
+            "type": "boolean"
+          },
+          "reference": {
+            "type": "boolean"
+          },
+          "config": {
+            "type": "object"
+          }
+        }
+      },
+      "config": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "penalty",
+          "tabu",
+          "repeats"
+        ],
+        "properties": {
+          "penalty": {
+            "type": [
+              "string",
+              "number"
+            ]
+          },
+          "tabu": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "mode",
+              "restarts",
+              "max_iter_factor",
+              "stall_factor",
+              "tenure_min"
+            ],
+            "properties": {
+              "mode": {
+                "enum": [
+                  "slack-optimal",
+                  "all-bits"
+                ]
+              },
+              "restarts": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "max_iter_factor": {
+                "type": "number",
+                "minimum": 0
+              },
+              "stall_factor": {
+                "type": "number",
+                "minimum": 0
+              },
+              "tenure_min": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "repeats": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "details": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "penalty",
+          "variables",
+          "slack_bits",
+          "model_memory_bytes",
+          "energy",
+          "iterations",
+          "raw_items",
+          "raw_value",
+          "raw_weight",
+          "feasible_before_repair",
+          "repaired",
+          "build_time_s",
+          "solve_time_s",
+          "decode_time_s"
+        ],
+        "properties": {
+          "penalty": {
+            "type": "number"
+          },
+          "variables": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "slack_bits": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "model_memory_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "energy": {
+            "type": "number"
+          },
+          "iterations": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "raw_items": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "raw_value": {
+            "type": "number"
+          },
+          "raw_weight": {
+            "type": "number"
+          },
+          "feasible_before_repair": {
+            "type": "boolean"
+          },
+          "repaired": {
+            "type": "boolean"
+          },
+          "build_time_s": {
+            "type": "number",
+            "minimum": 0
+          },
+          "solve_time_s": {
+            "type": "number",
+            "minimum": 0
+          },
+          "decode_time_s": {
+            "type": "number",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "qubo_chz": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "entry": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "label",
+          "description",
+          "short_label",
+          "exact",
+          "reference",
+          "config"
+        ],
+        "properties": {
+          "id": {
+            "enum": [
+              "qubo_chz"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "short_label": {
+            "type": "string"
+          },
+          "exact": {
+            "type": "boolean"
+          },
+          "reference": {
+            "type": "boolean"
+          },
+          "config": {
+            "type": "object"
+          }
+        }
+      },
+      "config": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "penalty",
+          "seed_offset",
+          "tabu",
+          "repeats"
+        ],
+        "properties": {
+          "penalty": {
+            "type": [
+              "string",
+              "number"
+            ]
+          },
+          "seed_offset": {
+            "type": "integer"
+          },
+          "tabu": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "mode",
+              "restarts",
+              "max_iter_factor",
+              "stall_factor",
+              "tenure_min"
+            ],
+            "properties": {
+              "mode": {
+                "enum": [
+                  "slack-optimal",
+                  "all-bits"
+                ]
+              },
+              "restarts": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "max_iter_factor": {
+                "type": "number",
+                "minimum": 0
+              },
+              "stall_factor": {
+                "type": "number",
+                "minimum": 0
+              },
+              "tenure_min": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "repeats": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "details": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "penalty",
+          "variables",
+          "slack_bits",
+          "model_memory_bytes",
+          "energy",
+          "iterations",
+          "raw_items",
+          "raw_value",
+          "raw_weight",
+          "feasible_before_repair",
+          "repaired",
+          "build_time_s",
+          "solve_time_s",
+          "decode_time_s"
+        ],
+        "properties": {
+          "penalty": {
+            "type": "number"
+          },
+          "variables": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "slack_bits": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "model_memory_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "energy": {
+            "type": "number"
+          },
+          "iterations": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "raw_items": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "raw_value": {
+            "type": "number"
+          },
+          "raw_weight": {
+            "type": "number"
+          },
+          "feasible_before_repair": {
+            "type": "boolean"
+          },
+          "repaired": {
+            "type": "boolean"
+          },
+          "build_time_s": {
+            "type": "number",
+            "minimum": 0
+          },
+          "solve_time_s": {
+            "type": "number",
+            "minimum": 0
+          },
+          "decode_time_s": {
+            "type": "number",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "sa": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "entry": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "label",
+          "description",
+          "short_label",
+          "exact",
+          "reference",
+          "config"
+        ],
+        "properties": {
+          "id": {
+            "enum": [
+              "sa"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "short_label": {
+            "type": "string"
+          },
+          "exact": {
+            "type": "boolean"
+          },
+          "reference": {
+            "type": "boolean"
+          },
+          "config": {
+            "type": "object"
+          }
+        }
+      },
+      "config": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "penalty",
+          "restarts",
+          "steps_factor",
+          "t0_factor",
+          "t_end_factor",
+          "repeats"
+        ],
+        "properties": {
+          "penalty": {
+            "type": [
+              "string",
+              "number"
+            ]
+          },
+          "restarts": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "steps_factor": {
+            "type": "number",
+            "minimum": 0
+          },
+          "t0_factor": {
+            "type": "number",
+            "minimum": 0
+          },
+          "t_end_factor": {
+            "type": "number",
+            "minimum": 0
+          },
+          "repeats": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "details": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "penalty",
+          "proposals",
+          "accepted",
+          "t_start",
+          "t_end"
+        ],
+        "properties": {
+          "penalty": {
+            "type": "number"
+          },
+          "proposals": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "accepted": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "t_start": {
+            "type": "number"
+          },
+          "t_end": {
+            "type": "number"
+          }
+        }
+      }
+    }
+  }
+}
