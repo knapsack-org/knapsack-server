@@ -20,8 +20,11 @@
     "build:agent": "node scripts/build.mjs --tsc-only && node apps/worker-agent/bundle.mjs",
     "catalog": "node scripts/catalog.mjs",
     "check-schemas": "node scripts/check-schemas.mjs",
-    "local:up": "docker compose up -d --wait",
-    "local:down": "docker compose down"
+    "local:up": "node scripts/local-up.mjs",
+    "local:down": "docker compose down",
+    "dev:api": "node scripts/run.mjs apps/api/src/main",
+    "smoke:local": "node scripts/smoke-local.mjs",
+    "knapsack-output": "node scripts/run.mjs libs/output/src/cli"
   },
   "dependencies": {
     "@aws-lambda-powertools/logger": "^2.35.0",
@@ -30,6 +33,8 @@
     "@aws-sdk/client-ec2": "^3.1146.0",
     "@aws-sdk/client-s3": "^3.1146.0",
     "@aws-sdk/client-sfn": "^3.1146.0",
+    "@aws-sdk/client-sns": "^3.1172.0",
+    "@aws-sdk/client-ssm": "^3.1172.0",
     "@aws-sdk/lib-dynamodb": "^3.1146.0",
     "@codegenie/serverless-express": "^4.17.1",
     "@nestjs/common": "^11.2.7",

@@ -104,4 +104,7 @@ jobs:
 
       - name: describe lists the algorithms
         if: steps.in.outputs.sha != ''
-        run: docker run --rm "knapsack-worker-$ENV_ID:ci" describe | head -c 400
+        # To a file, not a pipe into head: pipefail would turn the SIGPIPE of a ~30 KB output into a failure.
+        run: |
+          docker run --rm "knapsack-worker-$ENV_ID:ci" describe > describe.json
+          jq -e ".algorithms | length > 0" describe.json

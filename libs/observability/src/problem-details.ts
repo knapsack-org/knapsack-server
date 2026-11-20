@@ -56,7 +56,11 @@ export function toProblemDetails(exception: unknown, instance?: string): Problem
   }
   if (exception instanceof HttpException) {
     const status = exception.getStatus();
-    return { type: 'about:blank', title: titleFor(status), status, detail: status >= 500 ? null : httpDetail(exception), instance };
+    // A typed problem (`PROBLEM_TYPES`) and its field errors travel in the exception body: `{type, message, errors}`.
+    const body = exception.getResponse() as { type?: unknown; errors?: ProblemDetails['errors'] };
+    const type = typeof body === 'object' && typeof body.type === 'string' ? body.type : 'about:blank';
+    const errors = typeof body === 'object' && Array.isArray(body.errors) ? { errors: body.errors } : {};
+    return { type, title: titleFor(status), status, detail: status >= 500 ? null : httpDetail(exception), instance, ...errors };
   }
   return { type: 'about:blank', title: titleFor(500), status: 500, detail: 'An unexpected error occurred.', instance };
 }

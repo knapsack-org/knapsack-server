@@ -1,0 +1,69 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { BadRequestException } from '@nestjs/common';
+import Ajv2020, { type ValidateFunction } from 'ajv/dist/2020';
+import {
+  describeOutputSchema,
+  ENVIRONMENTS,
+  PROBLEM_TYPES,
+  REFERENCE_ALGORITHM,
+  runRequestSchema,
+  type AlgorithmCatalog,
+  type ProblemDetails,
+  type RunRequest,
+} from '@ks/contracts';
+
+/** `CATALOG_DIR/catalog.<env>.json` (P6, decisions D9); an environment without a file is not offered. */
+export function loadCatalog(dir: string): AlgorithmCatalog {
+  const catalog: AlgorithmCatalog = {};
+  for (const env of ENVIRONMENTS) {
+    const file = join(dir, `catalog.${env}.json`);
+    if (existsSync(file)) catalog[env] = describeOutputSchema.parse(JSON.parse(readFileSync(file, 'utf8')));
+  }
+  return catalog;
+}
+
+type FieldErrors = NonNullable<ProblemDetails['errors']>;
+
+export const invalidRequest = (errors: FieldErrors) =>
+  new BadRequestException({ type: PROBLEM_TYPES.invalidRequest, message: 'The run request is not valid.', errors });
+
+/** POST /runs validation (PLAN §6): zod RunRequest, then catalog ids, then each merged config against its `config` schema (ajv). */
+export class RequestValidator {
+  private readonly ajv = new Ajv2020({ allowUnionTypes: true, allErrors: true });
+  private readonly compiled = new Map<string, ValidateFunction>();
+
+  constructor(private readonly catalog: AlgorithmCatalog) {}
+
+  validate(body: unknown): RunRequest {
+    const parsed = runRequestSchema.safeParse(body ?? {});
+    if (!parsed.success) throw invalidRequest(parsed.error.issues.map((i) => ({ path: i.path.map(String).join('.'), message: i.message })));
+    const request = parsed.data;
+    const errors: FieldErrors = [];
+    for (const env of request.environments) {
+      const describe = this.catalog[env];
+      if (!describe) {
+        errors.push({ path: 'environments', message: `environment ${env} is not available` });
+        continue;
+      }
+      const known = new Set(describe.algorithms.map((a) => a.id));
+      const selected = new Set([...(request.algorithms ?? known), REFERENCE_ALGORITHM]);
+      for (const id of request.algorithms ?? []) if (!known.has(id)) errors.push({ path: 'algorithms', message: `${env} has no algorithm ${id}` });
+      for (const [id, config] of Object.entries(request.algorithm_config)) {
+        const entry = describe.algorithms.find((a) => a.id === id);
+        if (!entry || !selected.has(id)) {
+          errors.push({ path: `algorithm_config.${id}`, message: `${id} is not a selected algorithm` });
+          continue;
+        }
+        const key = `${env}/${id}`;
+        if (!this.compiled.has(key)) this.compiled.set(key, this.ajv.compile(describe.algorithm_schemas[id]?.config ?? {}));
+        const check = this.compiled.get(key)!;
+        if (!check({ ...entry.config, ...config })) {
+          for (const e of check.errors ?? []) errors.push({ path: `algorithm_config.${id}${e.instancePath.replaceAll('/', '.')}`, message: `${env}: ${e.message ?? 'invalid'}` });
+        }
+      }
+    }
+    if (errors.length) throw invalidRequest(errors);
+    return request;
+  }
+}

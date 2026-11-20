@@ -1,0 +1,86 @@
+{
+  "Comment": "knapsack-run (PLAN §7): Prepare → Instances → Map[StartWorker per env, .waitForTaskToken, one on-demand retry] → Output → Finish; every failure → Fail.",
+  "QueryLanguage": "JSONata",
+  "StartAt": "Prepare",
+  "States": {
+    "Prepare": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Arguments": { "FunctionName": "${prepare}", "Payload": { "runId": "{% $states.input.runId %}" } },
+      "Assign": { "runId": "{% $states.input.runId %}" },
+      "Output": "{% $states.result.Payload %}",
+      "Retry": [{ "ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException", "Lambda.SdkClientException"], "MaxAttempts": 3, "BackoffRate": 2 }],
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "Next": "Fail", "Output": { "runId": "{% $runId %}", "error": "{% $states.errorOutput %}" } }],
+      "Next": "Instances"
+    },
+    "Instances": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Arguments": { "FunctionName": "${instances}", "Payload": { "runId": "{% $runId %}" } },
+      "Assign": { "envs": "{% $states.input.envs %}" },
+      "Output": "{% $states.result.Payload %}",
+      "Retry": [{ "ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException", "Lambda.SdkClientException"], "MaxAttempts": 3, "BackoffRate": 2 }],
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "Next": "Fail", "Output": { "runId": "{% $runId %}", "error": "{% $states.errorOutput %}" } }],
+      "Next": "Workers"
+    },
+    "Workers": {
+      "Type": "Map",
+      "Items": "{% $envs %}",
+      "MaxConcurrency": 2,
+      "ItemSelector": { "runId": "{% $runId %}", "env": "{% $states.context.Map.Item.Value %}" },
+      "ItemProcessor": {
+        "ProcessorConfig": { "Mode": "INLINE" },
+        "StartAt": "StartWorker",
+        "States": {
+          "StartWorker": {
+            "Type": "Task",
+            "Resource": "arn:aws:states:::lambda:invoke.waitForTaskToken",
+            "Arguments": { "FunctionName": "${start_worker}", "Payload": { "runId": "{% $states.input.runId %}", "env": "{% $states.input.env %}", "taskToken": "{% $states.context.Task.Token %}" } },
+            "HeartbeatSeconds": 180,
+            "TimeoutSeconds": 1800,
+            "Output": "{% $merge([{ 'env': $states.input.env }, $states.result]) %}",
+            "Catch": [{ "ErrorEquals": ["Spot.Interrupted", "States.HeartbeatTimeout"], "Next": "StartWorkerOnDemand", "Output": "{% $states.input %}" }],
+            "End": true
+          },
+          "StartWorkerOnDemand": {
+            "Type": "Task",
+            "Resource": "arn:aws:states:::lambda:invoke.waitForTaskToken",
+            "Arguments": { "FunctionName": "${start_worker}", "Payload": { "runId": "{% $states.input.runId %}", "env": "{% $states.input.env %}", "taskToken": "{% $states.context.Task.Token %}", "market": "on-demand" } },
+            "HeartbeatSeconds": 180,
+            "TimeoutSeconds": 1800,
+            "Output": "{% $merge([{ 'env': $states.input.env }, $states.result]) %}",
+            "End": true
+          }
+        }
+      },
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "Next": "Fail", "Output": { "runId": "{% $runId %}", "error": "{% $states.errorOutput %}" } }],
+      "Next": "Output"
+    },
+    "Output": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Arguments": { "FunctionName": "${output}", "Payload": { "runId": "{% $runId %}", "results": "{% $states.input %}" } },
+      "Output": "{% $states.result.Payload %}",
+      "Retry": [{ "ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException", "Lambda.SdkClientException"], "MaxAttempts": 3, "BackoffRate": 2 }],
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "Next": "Fail", "Output": { "runId": "{% $runId %}", "error": "{% $states.errorOutput %}" } }],
+      "Next": "Finish"
+    },
+    "Finish": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Arguments": { "FunctionName": "${finish}", "Payload": { "runId": "{% $runId %}" } },
+      "Output": "{% $states.result.Payload %}",
+      "Retry": [{ "ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException", "Lambda.SdkClientException"], "MaxAttempts": 3, "BackoffRate": 2 }],
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "Next": "Fail", "Output": { "runId": "{% $runId %}", "error": "{% $states.errorOutput %}" } }],
+      "End": true
+    },
+    "Fail": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Arguments": { "FunctionName": "${fail}", "Payload": { "runId": "{% $states.input.runId %}", "error": "{% $states.input.error %}" } },
+      "Retry": [{ "ErrorEquals": ["States.ALL"], "MaxAttempts": 3, "BackoffRate": 2 }],
+      "Next": "Failed"
+    },
+    "Failed": { "Type": "Fail", "Error": "RunFailed", "Cause": "See the Fail handler and the run's error field." }
+  }
+}

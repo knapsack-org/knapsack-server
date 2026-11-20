@@ -84,6 +84,26 @@ data "aws_iam_policy_document" "boundary" {
     actions   = ["sns:Publish"]
     resources = ["arn:aws:sns:${local.region}:${local.account}:knapsack-*"]
   }
+
+  # Task tokens are not tied to a resource ARN (worker VMs).
+  statement {
+    sid       = "TaskTokens"
+    actions   = ["states:SendTaskSuccess", "states:SendTaskFailure", "states:SendTaskHeartbeat"]
+    resources = ["*"]
+  }
+
+  # Session Manager on worker VMs instead of inbound SSH (Q7c, AmazonSSMManagedInstanceCore).
+  statement {
+    sid       = "SessionManagerAgent"
+    actions   = ["ssm:UpdateInstanceInformation", "ssm:ListInstanceAssociations", "ssm:UpdateInstanceAssociationStatus", "ssmmessages:CreateControlChannel", "ssmmessages:CreateDataChannel", "ssmmessages:OpenControlChannel", "ssmmessages:OpenDataChannel", "ec2messages:*"]
+    resources = ["*"]
+  }
+
+  statement {
+    sid       = "SpotServiceLinkedRole"
+    actions   = ["iam:CreateServiceLinkedRole"]
+    resources = ["arn:aws:iam::${local.account}:role/aws-service-role/spot.amazonaws.com/*"]
+  }
 }
 
 resource "aws_iam_policy" "boundary" {
