@@ -1,0 +1,138 @@
+import './support/env';
+import Ajv2020 from 'ajv/dist/2020';
+import request from 'supertest';
+import { manifestSchema, instanceSetSchema, PROBLEM_TYPES, runV4Schema, SSE_EVENTS } from '@ks/contracts';
+import { createE2eApp, waitFor, type E2eApp } from './support/e2e';
+
+const API = '/api/v1';
+let t: E2eApp;
+const http = () => request(t.app.getHttpServer());
+const auth = () => ({ authorization: `Bearer ${t.token}` });
+const post = (body: unknown) => http().post(`${API}/runs`).set(auth()).send(body as object);
+/** Read a whole SSE response as text (supertest does not buffer text/event-stream by default). */
+const text = (res: NodeJS.ReadableStream, cb: (err: Error | null, body: string) => void) => {
+  let body = '';
+  res.on('data', (c: Buffer) => (body += c.toString()));
+  res.on('end', () => cb(null, body));
+};
+
+beforeAll(async () => {
+  t = await createE2eApp();
+});
+afterAll(async () => {
+  await t?.close();
+});
+
+describe('access', () => {
+  it('serves health without a token and refuses runs without a valid one (401 problem+json)', async () => {
+    await http().get(`${API}/health`).expect(200, { status: 'ok', version: '0.1.0' });
+    const res = await http().get(`${API}/runs`).expect(401);
+    expect(res.headers['content-type']).toContain('application/problem+json');
+    await http().get(`${API}/algorithms`).set({ authorization: 'Bearer a.b.c' }).expect(401);
+    const catalog = await http().get(`${API}/algorithms`).set(auth()).expect(200);
+    expect(Object.keys(catalog.body)).toEqual(['matlab', 'python']);
+  });
+});
+
+describe('validation', () => {
+  it.each([
+    ['zod limits', { instances: { count: 101 } }, 'instances.count'],
+    ['unknown algorithm', { algorithms: ['nope'] }, 'algorithms'],
+    ['config schema (ajv)', { algorithm_config: { dp: { repeats: 2, extra: 1 } } }, 'algorithm_config.dp'],
+  ])('rejects %s with 400 invalid-request', async (_name, body, path) => {
+    const res = await post(body).expect(400);
+    expect(res.body).toMatchObject({ type: PROBLEM_TYPES.invalidRequest, status: 400 });
+    expect(res.body.errors.map((e: { path: string }) => e.path)).toContain(path);
+  });
+
+  it('rejects a bad cursor and an unknown run', async () => {
+    await http().get(`${API}/runs?cursor=bad`).set(auth()).expect(400);
+    await http().get(`${API}/runs/01JDZ8K6Q4N2M3P5R7S9T1V3W5`).set(auth()).expect(404);
+  });
+});
+
+describe('run lifecycle', () => {
+  it('runs both envs: SSE through the phases, succeeded, valid v4 files', async () => {
+    const created = await post({ instances: { count: 3 } }).expect(202);
+    const { runId } = created.body;
+    const sse = await http().get(`${API}/runs/${runId}/events`).set(auth()).buffer(true).parse(text).expect(200);
+    expect(sse.headers['content-type']).toContain('text/event-stream');
+    const events = (sse.body as string).split('\n\n').filter(Boolean);
+    const statuses = events.filter((e) => e.includes(`event: ${SSE_EVENTS.run}`)).map((e) => JSON.parse(e.split('data: ')[1]).status);
+    expect(statuses.at(-1)).toBe('succeeded');
+    expect(new Set(statuses).size).toBeGreaterThan(1);
+    expect(events.at(-1)).toBe('event: end\ndata: {"status":"succeeded"}');
+    expect(sse.body).not.toContain('createdBy');
+
+    const run = await http().get(`${API}/runs/${runId}`).set(auth()).expect(200);
+    expect(run.body).toMatchObject({ status: 'succeeded', envs: { python: { state: 'done', instancesDone: 3 }, matlab: { state: 'done' } } });
+    expect(Object.keys(run.body.phases)).toEqual(expect.arrayContaining(['queued', 'instances', 'boot', 'execution', 'output']));
+    await http().get(`${API}/runs/${runId}`).set({ ...auth(), 'if-none-match': run.headers.etag }).expect(304);
+
+    const validate = new Ajv2020({ allowUnionTypes: true }).compile(runV4Schema);
+    for (const env of ['matlab', 'python']) {
+      const file = await http().get(`${API}/runs/${runId}/files/${env}.json.gz`).set(auth()).expect(200);
+      expect(file.headers['content-encoding']).toBe('gzip');
+      expect(validate(file.body)).toBe(true);
+      expect(file.body.server).toMatchObject({ run_id: runId, vm: null, processes: 2, code: { benchmark_sha: null } });
+      expect(file.body.instances).toHaveLength(3);
+    }
+    const instances = await http().get(`${API}/runs/${runId}/files/instances.json.gz`).set(auth()).expect(200);
+    expect(instanceSetSchema.parse(instances.body).instances).toHaveLength(3);
+    const manifest = await http().get(`${API}/runs/${runId}/files/manifest.json`).set(auth()).expect(200);
+    expect(manifestSchema.parse(manifest.body).files).toEqual({ matlab: 'matlab.json.gz', python: 'python.json.gz' });
+    await http().get(`${API}/runs/${runId}/files/..%2Fx`).set(auth()).expect(404);
+
+    const list = await http().get(`${API}/runs?limit=1`).set(auth()).expect(200);
+    expect(list.body.items[0]).toMatchObject({ runId, status: 'succeeded', instanceCount: 3 });
+    await http().post(`${API}/runs/${runId}/cancel`).set(auth()).expect(409);
+  });
+
+  it('queues a second run, cancels queued and running runs, then starts the next', async () => {
+    t.fake.stepMs = 300;
+    const a = (await post({ environments: ['python'], instances: { count: 10 } }).expect(202)).body.runId;
+    const b = await post({ environments: ['python'], instances: { count: 2 } }).expect(202);
+    expect(b.body.status).toBe('queued');
+    await http().post(`${API}/runs/${b.body.runId}/cancel`).set(auth()).expect(202, { runId: b.body.runId, status: 'cancelled' });
+    const c = (await post({ environments: ['python'], instances: { count: 2 } }).expect(202)).body.runId;
+    await waitFor(t.deps, a, (r) => r.status === 'running');
+    await http().post(`${API}/runs/${a}/cancel`).set(auth()).expect(202);
+    expect((await waitFor(t.deps, a)).status).toBe('cancelled');
+    t.fake.stepMs = 50;
+    expect((await waitFor(t.deps, c)).status).toBe('succeeded');
+    expect(await t.deps.repo.activeRunId()).toBeUndefined();
+  });
+
+  it('fails a run whose worker fails and releases the lock', async () => {
+    t.fake.failEnv = 'matlab';
+    const id = (await post({ instances: { count: 2 } }).expect(202)).body.runId;
+    const run = await waitFor(t.deps, id);
+    t.fake.failEnv = undefined;
+    expect(run).toMatchObject({ status: 'failed', error: { code: 'WorkerFailed' } });
+    expect(await t.deps.repo.activeRunId()).toBeUndefined();
+  });
+
+  it('answers 409 when the queue is full and 503 when runs are disabled', async () => {
+    await t.deps.repo.acquireLock('HOLDER');
+    const queued: string[] = [];
+    for (let i = 0; i < 5; i++) queued.push((await post({ environments: ['python'], instances: { count: 1 } }).expect(202)).body.runId);
+    const full = await post({}).expect(409);
+    expect(full.body.type).toBe(PROBLEM_TYPES.queueFull);
+    for (const id of queued) await http().post(`${API}/runs/${id}/cancel`).set(auth()).expect(202);
+    await t.deps.repo.releaseLock('HOLDER');
+
+    await t.deps.repo.setRunsEnabled(false);
+    const off = await post({}).expect(503);
+    expect(off.body.type).toBe(PROBLEM_TYPES.runsDisabled);
+    await t.deps.repo.setRunsEnabled(true);
+    expect(await t.deps.repo.queuedCount()).toBe(0);
+  });
+
+  it('pages the run list newest first with a cursor', async () => {
+    const first = await http().get(`${API}/runs?limit=2`).set(auth()).expect(200);
+    const next = await http().get(`${API}/runs?limit=2&cursor=${first.body.nextCursor}`).set(auth()).expect(200);
+    const ids = [...first.body.items, ...next.body.items].map((e: { runId: string }) => e.runId);
+    expect(new Set(ids).size).toBe(4);
+    expect([...ids].sort().reverse()).toEqual(ids);
+  });
+});

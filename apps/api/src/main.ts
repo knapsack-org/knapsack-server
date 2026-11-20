@@ -4,6 +4,12 @@ import { getObservability } from '@ks/observability';
 import { createApiApp } from './bootstrap';
 import { SERVICE_NAME } from './tokens';
 
+// main.ts is the local server only (Lambda uses lambda.ts): default to the compose stack and Docker workers.
+process.env.LOCAL ??= '1';
+process.env.LAUNCHER ??= 'docker';
+process.env.DYNAMODB_ENDPOINT ??= 'http://localhost:8001';
+process.env.S3_ENDPOINT ??= 'http://localhost:9100';
+
 async function main(): Promise<void> {
   const { PORT } = loadConfig(apiEnvSchema);
   const app = await createApiApp();
