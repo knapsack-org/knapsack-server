@@ -1,0 +1,3 @@
+# Only the agent bundle leaves the main context (the benchmark comes from the `benchmark` build context).
+*
+!dist/agent.mjs
