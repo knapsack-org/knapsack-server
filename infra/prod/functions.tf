@@ -8,12 +8,12 @@ locals {
     TABLE_NAME        = local.table_name
     BUCKET_NAME       = local.bucket_name
     LOG_LEVEL         = "INFO"
-    APP_VERSION       = var.app_version
+    SERVER_VERSION    = var.app_version
     STATE_MACHINE_ARN = local.state_machine_arn
   }
   orchestrator_env = merge(local.common_env, {
-    LAUNCH_TEMPLATE_MATLAB = aws_launch_template.worker["matlab"].id
-    LAUNCH_TEMPLATE_PYTHON = aws_launch_template.worker["python"].id
+    LAUNCH_TEMPLATE_MATLAB = aws_launch_template.worker["matlab"].name
+    LAUNCH_TEMPLATE_PYTHON = aws_launch_template.worker["python"].name
     SUBNET_IDS             = join(",", aws_subnet.public[*].id)
     MAX_VM_AGE_MINUTES     = tostring(var.max_vm_age_minutes)
     ALERT_TOPIC_ARN        = aws_sns_topic.alerts.arn
