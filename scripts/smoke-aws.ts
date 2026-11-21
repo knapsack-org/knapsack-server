@@ -1,20 +1,25 @@
 // Plan 2 smoke on AWS without a Cognito user: create a run the way `POST /api/v1/runs` does after sign-in, start it on
 // the deployed state machine, follow it, then print the phases and, per environment, boot and compute times.
 //   AWS_PROFILE=… BUCKET_NAME=knapsack-runs-<account> STATE_MACHINE_ARN=… [COUNT=3] [ENVS=matlab,python]
+//   [REQUEST_FILE=req.json: a whole run request instead, e.g. to rerun a run; checked as POST /runs checks it]
 //   node scripts/run.mjs scripts/smoke-aws
+import { readFileSync } from 'node:fs';
 import { loadConfig, orchestratorEnvSchema } from '@ks/config';
 import { isTerminalStatus, rawFileSchema, runRequestSchema, s3Keys, type Environment } from '@ks/contracts';
 import { nowIso } from '@ks/persistence';
+import { loadCatalog, RequestValidator } from '../apps/api/src/catalog';
 import { ulid } from '../apps/api/src/ulid';
 import { createDeps } from '../apps/orchestrator/src/deps';
 import { startNext } from '../apps/orchestrator/src/steps';
 
 async function main(): Promise<number> {
   const d = createDeps(loadConfig(orchestratorEnvSchema), { local: false });
-  const request = runRequestSchema.parse({
-    environments: (process.env.ENVS ?? 'matlab,python').split(','),
-    instances: { count: Number(process.env.COUNT ?? 3) },
-  });
+  const request = process.env.REQUEST_FILE
+    ? new RequestValidator(loadCatalog('libs/catalog')).validate(JSON.parse(readFileSync(process.env.REQUEST_FILE, 'utf8')))
+    : runRequestSchema.parse({
+        environments: (process.env.ENVS ?? 'matlab,python').split(','),
+        instances: { count: Number(process.env.COUNT ?? 3) },
+      });
   const runId = ulid();
   const now = nowIso();
   await d.repo.create({ runId, version: 1, status: 'queued', request, createdAt: now, createdBy: 'smoke-aws', phases: { queued: { start: now, end: null } }, envs: {} });
