@@ -82,7 +82,7 @@
       "exact": true,
       "reference": false,
       "config": {
-        "time_limit_s": 10,
+        "time_limit_s": 60,
         "repeats": 3
       }
     },
