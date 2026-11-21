@@ -69,7 +69,10 @@ data "aws_iam_policy_document" "deploy_iam" {
     actions   = ["iam:*"]
     resources = concat(local.ci_role_arns, [local.boundary_arn, "arn:aws:iam::${local.account}:policy/knapsack-server-*"])
   }
+}
 
+# Split from deploy_iam: one managed policy holds at most 6,144 characters, and the exact ARNs below need ≈ 4,000.
+data "aws_iam_policy_document" "deploy_runtime" {
   statement {
     sid       = "Functions"
     actions   = ["lambda:*"]

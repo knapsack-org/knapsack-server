@@ -137,8 +137,19 @@ resource "aws_iam_role_policy_attachment" "deploy_state" {
 
 resource "aws_iam_policy" "deploy_iam" {
   name        = "knapsack-server-deploy-iam"
-  description = "Deploy role: IAM and Lambda, bounded by knapsack-boundary"
+  description = "Deploy role: IAM, bounded by knapsack-boundary"
   policy      = data.aws_iam_policy_document.deploy_iam.json
+}
+
+resource "aws_iam_policy" "deploy_runtime" {
+  name        = "knapsack-server-deploy-runtime"
+  description = "Deploy role: the knapsack Lambdas and their log groups"
+  policy      = data.aws_iam_policy_document.deploy_runtime.json
+}
+
+resource "aws_iam_role_policy_attachment" "deploy_runtime" {
+  role       = aws_iam_role.deploy.name
+  policy_arn = aws_iam_policy.deploy_runtime.arn
 }
 
 resource "aws_iam_policy" "deploy_services" {
