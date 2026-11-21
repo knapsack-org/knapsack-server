@@ -32,7 +32,7 @@ export type WorkerEnv = z.infer<typeof workerEnvSchema>;
 // on `version`) and the SSE reader see each change:
 // - every UpdateItem sets `version = version + 1`;
 // - on start it sets `status = running` with the condition `status = starting` (a lost race is not an error);
-// - locally (taskToken null) it uploads every `raw-<k>.json` and writes `envs.<env>.processes` before `envs.<env>.state = done`.
+// - locally (taskToken null) it uploads every chunk's `raw-<first instance id>.json` and writes `envs.<env>.processes` before `envs.<env>.state = done`.
 
 /** Output of `SendTaskSuccess` (PLAN §6). */
 export const workerResultSchema = z.strictObject({

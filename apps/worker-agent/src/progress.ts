@@ -1,8 +1,13 @@
 import { parseProgressLine } from '@ks/contracts';
 
-/** Shard k = the items at positions i with i mod P = k: round robin balances the instance sizes (P7). */
-export const splitShards = <T>(items: readonly T[], processes: number): T[][] =>
-  Array.from({ length: processes }, (_, k) => items.filter((_, i) => i % processes === k));
+/**
+ * Consecutive chunks, about PER_PROCESS per process. The processes take chunks in turn (which balances the instance
+ * sizes) and each chunk is uploaded when it ends, so a Spot interruption loses only the chunks in progress.
+ */
+export const splitChunks = <T>(items: readonly T[], processes: number, perProcess = 4): T[][] => {
+  const size = Math.max(1, Math.ceil(items.length / (processes * perProcess)));
+  return Array.from({ length: Math.ceil(items.length / size) }, (_, c) => items.slice(c * size, (c + 1) * size));
+};
 
 /**
  * Live counters of one environment from the `@@progress` lines of its processes (PLAN §6). An instance is done when

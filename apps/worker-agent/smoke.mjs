@@ -64,9 +64,8 @@ if (code !== 0) throw new Error(`worker exited with ${code}`);
 const item = await meta();
 const e = item.envs.M[env].M;
 const listed = (await s3.send(new ListObjectsV2Command({ Bucket: BUCKET, Prefix: s3Keys.runPrefix(runId) }))).Contents.map((o) => o.Key).sort();
-const raws = await Promise.all(
-  Array.from({ length: processes }, async (_, k) => rawFileSchema.parse(JSON.parse(await (await s3.send(new GetObjectCommand({ Bucket: BUCKET, Key: s3Keys.rawShard(runId, env, k) }))).Body.transformToString()))),
-);
+const rawKeys = listed.filter((k) => /raw-\d+\.json$/.test(k));
+const raws = await Promise.all(rawKeys.map(async (Key) => rawFileSchema.parse(JSON.parse(await (await s3.send(new GetObjectCommand({ Bucket: BUCKET, Key }))).Body.transformToString()))));
 const results = Object.fromEntries(raws.flatMap((r) => r.instances).map((i) => [i.id, i.results]));
 const checks = {
   'state done': e.state.S === 'done',
@@ -74,7 +73,7 @@ const checks = {
   [`processes ${processes}`]: e.processes.N === String(processes),
   'status running': item.status.S === 'running',
   'version bumped': Number(item.version.N) > 3,
-  'raw shards in MinIO': processes === listed.filter((k) => /raw-\d+\.json$/.test(k)).length,
+  'raw chunks in MinIO, each instance once': raws.flatMap((r) => r.instances).length === 3,
   'instances 1-3 present': [1, 2, 3].every((id) => results[id]),
 };
 const algos = Object.keys(results[1]).filter((a) => a in fixture.instances[0].results).sort(); // the fixtures predate some algorithms

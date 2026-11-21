@@ -3,12 +3,12 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { gunzipSync } from 'node:zlib';
-import { GetObjectCommand, PutObjectCommand, type S3Client } from '@aws-sdk/client-s3';
+import { GetObjectCommand, ListObjectsV2Command, PutObjectCommand, type S3Client } from '@aws-sdk/client-s3';
 import { ConditionalCheckFailedException, UpdateItemCommand, type AttributeValue, type DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { SendTaskFailureCommand, SendTaskHeartbeatCommand, SendTaskSuccessCommand, type SFNClient } from '@aws-sdk/client-sfn';
 import { instanceSetSchema, keys, rawFileSchema, s3Keys, workerJobSchema, type EnvState, type WorkerJob, type WorkerResult } from '@ks/contracts';
 import type { Imds } from './imds';
-import { ProgressTracker, splitShards } from './progress';
+import { ProgressTracker, splitChunks } from './progress';
 
 /** Files of one benchmark process: the run request, its shard of instances, its output folder. */
 export interface ShardFiles {
@@ -74,9 +74,11 @@ async function getJson(s3: S3Client, bucket: string, key: string): Promise<unkno
 }
 
 /**
- * Run one worker job (PLAN §6): fetch the job and its instances, run one language process per shard, write the
- * progress to DynamoDB (≤ 1 update/s), upload `raw-<k>.json`, then report to Step Functions (task token) or, locally,
- * through `envs.<env>.state`. Every write follows the rules in libs/contracts/src/worker.ts.
+ * Run one worker job (PLAN §6): fetch the job and its instances, skip the instances a previous attempt already
+ * uploaded (Spot interruption, then on-demand), run the rest as chunks over the processes, upload each chunk's
+ * `raw-<first instance id>.json` when it ends, write the progress to DynamoDB (≤ 1 update/s), then report to Step
+ * Functions (task token) or, locally, through `envs.<env>.state`. Every write follows the rules in
+ * libs/contracts/src/worker.ts.
  */
 export async function runJob(jobUri: string, deps: AgentDeps): Promise<WorkerResult> {
   const log = deps.log ?? ((line: string) => console.log(line));
@@ -102,6 +104,9 @@ export async function runJob(jobUri: string, deps: AgentDeps): Promise<WorkerRes
 async function execute(job: WorkerJob, deps: AgentDeps, log: (line: string) => void, children: ChildProcess[], timers: NodeJS.Timeout[]): Promise<WorkerResult> {
   const set = instanceSetSchema.parse(await getJson(deps.s3, job.bucket, job.instancesKey));
   const processes = Math.min(job.processes ?? deps.cpus, set.instances.length);
+  const finished = await finishedRaws(deps.s3, job);
+  const remaining = set.instances.filter((i) => !finished.ids.has(i.id));
+  if (finished.keys.length) log(`${job.env}: resuming, ${finished.ids.size} instance(s) already in ${finished.keys.length} raw file(s)`);
   const onAws = job.taskToken !== null;
   const vm = onAws ? await deps.imds.vm() : null;
 
@@ -121,12 +126,14 @@ async function execute(job: WorkerJob, deps: AgentDeps, log: (line: string) => v
     );
   }
 
-  const tracker = new ProgressTracker(set.instances.length, processes);
+  const chunks = splitChunks(remaining, processes);
+  const slots = Math.min(processes, chunks.length);
+  const tracker = new ProgressTracker(remaining.length, Math.max(1, slots));
   await updateEnv(deps.ddb, job, {
     state: 'running',
     vm,
     processes,
-    instancesDone: 0,
+    instancesDone: finished.ids.size,
     instancesTotal: set.instances.length,
     currentAlgorithm: null,
     startedAt: new Date().toISOString(),
@@ -138,14 +145,6 @@ async function execute(job: WorkerJob, deps: AgentDeps, log: (line: string) => v
   await mkdir(dir, { recursive: true });
   const request = join(dir, 'req.json');
   await writeFile(request, JSON.stringify(job.request));
-  const shards = splitShards(set.instances, processes);
-  const files = await Promise.all(
-    shards.map(async (instances, k) => {
-      const f = { request, instances: join(dir, `shard-${k}.json`), out: join(dir, `out-${k}`) };
-      await writeFile(f.instances, JSON.stringify({ ...set, instances }));
-      return f;
-    }),
-  );
 
   // progress: at most one UpdateItem per progressMs, the last state always written
   const progressMs = deps.progressMs ?? 1_000;
@@ -155,32 +154,42 @@ async function execute(job: WorkerJob, deps: AgentDeps, log: (line: string) => v
   const write = () => {
     timer = null;
     last = Date.now();
-    const fields = { instancesDone: tracker.instancesDone, currentAlgorithm: tracker.currentAlgorithm, etaSeconds: tracker.etaSeconds };
+    const fields = { instancesDone: finished.ids.size + tracker.instancesDone, currentAlgorithm: tracker.currentAlgorithm, etaSeconds: tracker.etaSeconds };
     writes = writes.then(() => updateEnv(deps.ddb, job, fields)).catch((e) => log(`progress write failed: ${e}`));
   };
   const changed = () => {
     timer ??= setTimeout(write, Math.max(0, last + progressMs - Date.now()));
   };
 
+  // Process slot k runs the next chunk until none is left, and uploads each chunk's raw.json as soon as it ends.
+  const rawKeys = [...finished.keys];
+  let next = 0;
+  let stopped = false; // after a failure or a Spot notice, runJob kills the running processes: start no new chunk
+  const slot = async (k: number) => {
+    for (let c = next++; c < chunks.length && !stopped; c = next++) {
+      const instances = chunks[c];
+      const f = { request, instances: join(dir, `chunk-${c}.json`), out: join(dir, `out-${c}`) };
+      await writeFile(f.instances, JSON.stringify({ ...set, instances }));
+      await runShard(k, deps.command(f), tracker, changed, log, children);
+      const body = await readFile(join(f.out, 'raw.json'));
+      const raw = rawFileSchema.safeParse(JSON.parse(body.toString('utf8')));
+      if (!raw.success) throw new WorkerError('Worker.BadOutput', `chunk ${c}: raw.json does not match knapsack-raw v1: ${raw.error.message.slice(0, 2000)}`);
+      const rawKey = s3Keys.rawShard(job.runId, job.env, instances[0].id);
+      await deps.s3.send(new PutObjectCommand({ Bucket: job.bucket, Key: rawKey, Body: body, ContentType: 'application/json' }));
+      rawKeys.push(rawKey);
+    }
+  };
   const started = Date.now();
-  await Promise.race([interrupted, Promise.all(files.map((f, k) => runShard(k, deps.command(f), tracker, changed, log, children)))]);
+  await Promise.race([interrupted, Promise.all(Array.from({ length: slots }, (_, k) => slot(k)))]).catch((e: unknown) => {
+    stopped = true;
+    throw e;
+  });
   if (timer) clearTimeout(timer);
   write();
   await writes;
-  log(`${job.env}: ${set.instances.length} instance(s) in ${((Date.now() - started) / 1000).toFixed(1)} s with ${processes} process(es)`);
+  log(`${job.env}: ${remaining.length} instance(s) in ${chunks.length} chunk(s), ${((Date.now() - started) / 1000).toFixed(1)} s with ${slots} process(es)`);
 
-  await updateEnv(deps.ddb, job, { state: 'uploading' });
-  const rawKeys = await Promise.all(
-    files.map(async (f, k) => {
-      const body = await readFile(join(f.out, 'raw.json'));
-      const raw = rawFileSchema.safeParse(JSON.parse(body.toString('utf8')));
-      if (!raw.success) throw new WorkerError('Worker.BadOutput', `shard ${k}: raw.json does not match knapsack-raw v1: ${raw.error.message.slice(0, 2000)}`);
-      const rawKey = s3Keys.rawShard(job.runId, job.env, k);
-      await deps.s3.send(new PutObjectCommand({ Bucket: job.bucket, Key: rawKey, Body: body, ContentType: 'application/json' }));
-      return rawKey;
-    }),
-  );
-  const result: WorkerResult = { rawKeys, processes, vcpus: deps.cpus, vm };
+  const result: WorkerResult = { rawKeys: rawKeys.sort(), processes, vcpus: deps.cpus, vm };
   await updateEnv(deps.ddb, job, { state: 'done' });
   if (job.taskToken) await deps.sfn.send(new SendTaskSuccessCommand({ taskToken: job.taskToken, output: JSON.stringify(result) }));
   return result;
@@ -208,6 +217,16 @@ function runShard(k: number, { cmd, args, cwd }: Command, tracker: ProgressTrack
       }
     });
   });
+}
+
+/** Raw files of this job that an earlier attempt uploaded (a Spot interruption, then on-demand): keys and instance ids. */
+async function finishedRaws(s3: S3Client, job: WorkerJob): Promise<{ keys: string[]; ids: Set<number> }> {
+  // shortcut: one ListObjectsV2 page (1000 keys); a run has at most a few dozen chunks per environment
+  const res = await s3.send(new ListObjectsV2Command({ Bucket: job.bucket, Prefix: `${s3Keys.runPrefix(job.runId)}${job.env}/raw-` }));
+  const keys = (res.Contents ?? []).map((o) => o.Key ?? '').filter((k) => /\/raw-\d+\.json$/.test(k));
+  const ids = new Set<number>();
+  for (const key of keys) for (const i of rawFileSchema.parse(await getJson(s3, job.bucket, key)).instances) ids.add(i.id);
+  return { keys, ids };
 }
 
 /** `SET envs.<env>.<field> = …` (or the whole `envs.<env>` map with WHOLE), always with `version = version + 1`. */

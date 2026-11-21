@@ -27,5 +27,6 @@ export const s3Keys = {
   runObject: (runId: string, name: string) => `runs/${runId}/${name}`,
   manifest: (runId: string) => `runs/${runId}/manifest.json`,
   job: (runId: string, env: Environment) => `runs/${runId}/${env}/job.json`,
+  /** One chunk's raw results, named after its first instance id (unique across attempts of the job). */
   rawShard: (runId: string, env: Environment, shard: number) => `runs/${runId}/${env}/raw-${shard}.json`,
 } as const;

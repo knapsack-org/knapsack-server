@@ -1,11 +1,15 @@
 import { formatProgressLine } from '@ks/contracts';
 import { benchmarkCommand } from './command';
-import { ProgressTracker, splitShards } from './progress';
+import { ProgressTracker, splitChunks } from './progress';
 
-describe('splitShards', () => {
-  it('deals the instances round robin (i mod P)', () => {
-    expect(splitShards([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 4)).toEqual([[1, 5, 9], [2, 6, 10], [3, 7], [4, 8]]);
-    expect(splitShards([1, 2], 2)).toEqual([[1], [2]]);
+describe('splitChunks', () => {
+  it('cuts consecutive chunks, about 4 per process', () => {
+    const ids = Array.from({ length: 100 }, (_, i) => i + 1);
+    const chunks = splitChunks(ids, 4);
+    expect(chunks.map((c) => c.length)).toEqual([...Array(14).fill(7), 2]);
+    expect(chunks.flat()).toEqual(ids);
+    expect(splitChunks([1, 2, 3], 2)).toEqual([[1], [2], [3]]);
+    expect(splitChunks([], 4)).toEqual([]);
   });
 });
 

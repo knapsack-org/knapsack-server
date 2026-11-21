@@ -1,10 +1,10 @@
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DynamoDBClient, UpdateItemCommand } from '@aws-sdk/client-dynamodb';
-import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { GetObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { SendTaskFailureCommand, SendTaskHeartbeatCommand, SendTaskSuccessCommand, SFNClient } from '@aws-sdk/client-sfn';
 import { mockClient } from 'aws-sdk-client-mock';
 import { runRequestSchema } from '@ks/contracts';
@@ -24,7 +24,20 @@ const instanceSet = {
   instances: [1, 2, 3].map((id) => ({ id, family: 'uncorrelated', n: 1, capacity: 1, weights: [1], values: [1] })),
 };
 
-// Fake language process: argv = request, instances, out, mode (ok | fail | slow).
+// knapsack-raw v1 with a dp result for each id (written by the fake process, and by "an earlier attempt").
+function rawFile(instanceConfig: unknown, ids: number[]) {
+  const cost = { repeats: 1, wall_time_s: 0, wall_time_min_s: 0, cpu_time_s: 0, working_memory_bytes: null, process_memory_before_bytes: null,
+    process_memory_after_bytes: null, process_memory_delta_bytes: null, operations: null, operations_unit: 'x' };
+  return { format: 'knapsack-raw', format_version: 1, project: 'knapsack-benchmark-python',
+    created: '2026-11-20T12:00:00', environment: { interpreter: 'Python', version: '3.15.2', computer: 'test', process_memory_available: false },
+    algorithms: [{ id: 'dp', label: 'DP', description: '', short_label: 'DP', exact: true, reference: true, config: { repeats: 1 } }],
+    algorithm_schemas: { dp: { entry: {}, config: {}, details: {} } }, skipped_algorithms: [], reference_algorithm: 'dp', parameters: {},
+    instance_config: instanceConfig, timing: { total_time_seconds: 0 },
+    instances: ids.map((id) => ({ id, results: { dp: { algorithm: 'DP', exact: true, proven_optimal: true, value: 1,
+      items: [1], weight: 1, feasible: true, cost, details: {} } } })) };
+}
+
+// Fake language process: argv = request, instances, out, mode (ok | fail | slow | wait); it logs the ids it ran.
 const work = mkdtempSync(join(tmpdir(), 'agent-spec-'));
 const fake = join(work, 'fake-benchmark.js');
 writeFileSync(
@@ -34,8 +47,7 @@ const [request, instances, out, mode] = process.argv.slice(2);
 if (mode === 'fail') { console.error('boom'); process.exit(3); }
 const set = JSON.parse(fs.readFileSync(instances, 'utf8'));
 JSON.parse(fs.readFileSync(request, 'utf8'));
-const cost = { repeats: 1, wall_time_s: 0, wall_time_min_s: 0, cpu_time_s: 0, working_memory_bytes: null, process_memory_before_bytes: null,
-  process_memory_after_bytes: null, process_memory_delta_bytes: null, operations: null, operations_unit: 'x' };
+fs.appendFileSync(path.join(path.dirname(path.dirname(out)), 'ran.txt'), set.instances.map((i) => i.id).join(',') + ';');
 for (const i of set.instances) {
   console.log('@@progress ' + JSON.stringify({ instance: i.id, algorithm: 'dp', event: 'start' }));
   console.log('human line ' + i.id);
@@ -43,18 +55,12 @@ for (const i of set.instances) {
 }
 setTimeout(() => {
   fs.mkdirSync(out, { recursive: true });
-  fs.writeFileSync(path.join(out, 'raw.json'), JSON.stringify({ format: 'knapsack-raw', format_version: 1, project: 'knapsack-benchmark-python',
-    created: '2026-11-20T12:00:00', environment: { interpreter: 'Python', version: '3.15.2', computer: 'test', process_memory_available: false },
-    algorithms: [{ id: 'dp', label: 'DP', description: '', short_label: 'DP', exact: true, reference: true, config: { repeats: 1 } }],
-    algorithm_schemas: { dp: { entry: {}, config: {}, details: {} } }, skipped_algorithms: [], reference_algorithm: 'dp', parameters: {},
-    instance_config: set.instance_config, timing: { total_time_seconds: 0 },
-    instances: set.instances.map((i) => ({ id: i.id, results: { dp: { algorithm: 'DP', exact: true, proven_optimal: true, value: 1,
-      items: [1], weight: 1, feasible: true, cost, details: {} } } })) }));
+  fs.writeFileSync(path.join(out, 'raw.json'), JSON.stringify((${rawFile.toString()})(set.instance_config, set.instances.map((i) => i.id))));
 }, mode === 'slow' ? 5000 : mode === 'wait' ? 150 : 0);
 `,
 );
 
-function job(taskToken: string | null) {
+function job(taskToken: string | null, earlier: Record<string, unknown> = {}) {
   const body = {
     runId: RUN_ID,
     env: 'python',
@@ -65,7 +71,8 @@ function job(taskToken: string | null) {
     table: 'knapsack-lane-a',
     bucket: 'bucket-lane-a',
   };
-  const objects: Record<string, unknown> = { [`runs/${RUN_ID}/python/job.json`]: body, 'instances/abc.json': instanceSet };
+  const objects: Record<string, unknown> = { [`runs/${RUN_ID}/python/job.json`]: body, 'instances/abc.json': instanceSet, ...earlier };
+  s3.on(ListObjectsV2Command).resolves({ Contents: Object.keys(earlier).map((Key) => ({ Key })) });
   s3.on(GetObjectCommand).callsFake((input: { Key: string }) => ({ Body: { transformToByteArray: async () => Buffer.from(JSON.stringify(objects[input.Key])) } }));
 }
 
@@ -84,12 +91,12 @@ async function fakeImds(spotNotice: boolean): Promise<{ server: Server; imds: Im
   return { server, imds: new Imds(`http://127.0.0.1:${port}`) };
 }
 
-const deps = (mode: string, imds: Imds): AgentDeps => ({
+const deps = (mode: string, imds: Imds, workDir = mkdtempSync(join(work, 'run-'))): AgentDeps => ({
   s3: new S3Client({ region: 'eu-west-3' }),
   ddb: new DynamoDBClient({ region: 'eu-west-3' }),
   sfn: new SFNClient({ region: 'eu-west-3' }),
   command: (f) => ({ cmd: process.execPath, args: [fake, f.request, f.instances, f.out, mode] }),
-  workDir: mkdtempSync(join(work, 'run-')),
+  workDir,
   cpus: 8,
   imds,
   heartbeatMs: 20,
@@ -111,11 +118,11 @@ beforeEach(() => {
 });
 
 describe('runJob', () => {
-  it('local run: one process per shard, progress, raw uploads, then state done (no Step Functions)', async () => {
+  it('local run: chunks over the processes, progress, one raw upload per chunk, then state done (no Step Functions)', async () => {
     job(null);
     const result = await runJob(JOB_URI, deps('ok', new Imds('http://127.0.0.1:9')));
-    expect(result).toEqual({ rawKeys: [`runs/${RUN_ID}/python/raw-0.json`, `runs/${RUN_ID}/python/raw-1.json`], processes: 2, vcpus: expect.any(Number), vm: null });
-    expect(s3.commandCalls(PutObjectCommand).map((c) => c.args[0].input.Key).sort()).toEqual(result.rawKeys); // parallel uploads
+    expect(result).toEqual({ rawKeys: [1, 2, 3].map((id) => `runs/${RUN_ID}/python/raw-${id}.json`), processes: 2, vcpus: expect.any(Number), vm: null });
+    expect(s3.commandCalls(PutObjectCommand).map((c) => c.args[0].input.Key).sort()).toEqual(result.rawKeys);
     const all = updates();
     expect(all.every((u) => u.UpdateExpression?.includes('#version = #version + :one'))).toBe(true);
     const start = all[0].ExpressionAttributeValues?.[':env']?.M;
@@ -125,8 +132,30 @@ describe('runJob', () => {
     expect(all[1].ConditionExpression).toBe('#status = :starting');
     const done = all.map((u) => u.ExpressionAttributeValues?.[':v0']?.N).filter(Boolean);
     expect(done.at(-1)).toBe('3'); // instancesDone of the last progress write
-    expect(states().slice(-2)).toEqual(['uploading', 'done']);
+    expect(states()).toEqual(['done']);
     expect(sfn.calls()).toHaveLength(0);
+  });
+
+  it("resume: instances in an earlier attempt's raw files are not run again, their keys are reported too", async () => {
+    const earlierKey = `runs/${RUN_ID}/python/raw-2.json`;
+    job(null, { [earlierKey]: rawFile(instanceSet.instance_config, [2]) });
+    const workDir = mkdtempSync(join(work, 'run-'));
+    const result = await runJob(JOB_URI, deps('ok', new Imds('http://127.0.0.1:9'), workDir));
+    expect(readFileSync(join(workDir, 'ran.txt'), 'utf8').split(';').filter(Boolean).sort()).toEqual(['1', '3']);
+    expect(result.rawKeys).toEqual([1, 2, 3].map((id) => `runs/${RUN_ID}/python/raw-${id}.json`));
+    expect(s3.commandCalls(PutObjectCommand).map((c) => c.args[0].input.Key).sort()).toEqual([`runs/${RUN_ID}/python/raw-1.json`, `runs/${RUN_ID}/python/raw-3.json`]);
+    const all = updates();
+    expect(all[0].ExpressionAttributeValues?.[':env']?.M?.instancesDone.N).toBe('1');
+    expect(all.map((u) => u.ExpressionAttributeValues?.[':v0']?.N).filter(Boolean).at(-1)).toBe('3');
+  });
+
+  it('resume: every instance already uploaded, nothing runs and all keys are reported', async () => {
+    const keys = [1, 2, 3].map((id) => `runs/${RUN_ID}/python/raw-${id}.json`);
+    job(null, Object.fromEntries(keys.map((k, i) => [k, rawFile(instanceSet.instance_config, [i + 1])])));
+    const result = await runJob(JOB_URI, deps('fail', new Imds('http://127.0.0.1:9')));
+    expect(result).toEqual({ rawKeys: keys, processes: 2, vcpus: expect.any(Number), vm: null });
+    expect(s3.commandCalls(PutObjectCommand)).toHaveLength(0);
+    expect(states()).toEqual(['done']);
   });
 
   it('EC2 run: heartbeats, VM from IMDS, SendTaskSuccess with the raw keys', async () => {

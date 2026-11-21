@@ -44,7 +44,7 @@ async function main(): Promise<number> {
     const keys = (await d.store.list(`${s3Keys.runPrefix(runId)}${env}/`)).filter((k) => /\/raw-\d+\.json$/.test(k));
     const shards = await Promise.all(keys.map(async (k) => rawFileSchema.parse(await d.store.getJson(k)).timing.total_time_seconds));
     const boot = p?.startedAt && run.phases.boot ? ((Date.parse(p.startedAt) - Date.parse(run.phases.boot.start)) / 1000).toFixed(0) : '–';
-    console.log(`${env}: vm ${p?.vm ? `${p.vm.type} ${p.vm.market}` : '–'}, processes ${p?.processes}, boot → running ${boot} s, compute (slowest process) ${shards.length ? Math.max(...shards).toFixed(0) : '–'} s`);
+    console.log(`${env}: vm ${p?.vm ? `${p.vm.type} ${p.vm.market}` : '–'}, processes ${p?.processes}, boot → running ${boot} s, compute (slowest chunk) ${shards.length ? Math.max(...shards).toFixed(0) : '–'} s`);
   }
   return run.status === 'succeeded' ? 0 : 1;
 }

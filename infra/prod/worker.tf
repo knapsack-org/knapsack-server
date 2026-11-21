@@ -45,6 +45,17 @@ data "aws_iam_policy_document" "worker" {
     actions   = ["s3:GetObject"]
     resources = ["${aws_s3_bucket.runs.arn}/runs/*", "${aws_s3_bucket.runs.arn}/instances/*"]
   }
+  # A retried job (Spot interruption) lists the raw chunks its earlier attempt uploaded.
+  statement {
+    sid       = "ListRaw"
+    actions   = ["s3:ListBucket"]
+    resources = [aws_s3_bucket.runs.arn]
+    condition {
+      test     = "StringLike"
+      variable = "s3:prefix"
+      values   = ["runs/*"]
+    }
+  }
   statement {
     sid       = "WriteRaw"
     actions   = ["s3:PutObject"]
