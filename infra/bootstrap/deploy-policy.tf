@@ -115,6 +115,19 @@ data "aws_iam_policy_document" "deploy_services" {
     resources = ["arn:aws:s3:::${var.state_bucket}/${var.state_prefix}/prod.tfstate"]
   }
 
+  # images.yml pushes the arm64 worker images on main (plan 2).
+  statement {
+    sid       = "PushWorkerImages"
+    actions   = ["ecr:BatchCheckLayerAvailability", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:PutImage", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"]
+    resources = local.ecr_arns
+  }
+
+  statement {
+    sid       = "EcrToken"
+    actions   = ["ecr:GetAuthorizationToken"]
+    resources = ["*"]
+  }
+
   statement {
     sid       = "Table"
     actions   = ["dynamodb:*"]

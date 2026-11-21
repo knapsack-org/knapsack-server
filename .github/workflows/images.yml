@@ -24,6 +24,7 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read
+      id-token: write # ECR push on main (deploy role, OIDC)
     strategy:
       fail-fast: false
       matrix:
@@ -108,3 +109,44 @@ jobs:
         run: |
           docker run --rm "knapsack-worker-$ENV_ID:ci" describe > describe.json
           jq -e ".algorithms | length > 0" describe.json
+
+      # Plan 2: main pushes the arm64 image (tag <benchmark sha7>-<server sha7>, immutable). Copy the digest from the
+      # job summary into infra/prod/images.auto.tfvars.json, then apply infra/prod.
+      - name: AWS credentials (deploy role)
+        if: steps.in.outputs.sha != '' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::764763463144:role/knapsack-server-deploy
+          aws-region: eu-west-3
+
+      - name: ECR login and tag
+        id: ecr
+        if: steps.in.outputs.sha != '' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          BENCHMARK_SHA: ${{ steps.in.outputs.sha }}
+        run: |
+          registry=764763463144.dkr.ecr.eu-west-3.amazonaws.com
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$registry"
+          echo "image=$registry/knapsack-worker-$ENV_ID:${BENCHMARK_SHA:0:7}-${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
+
+      - name: Push arm64
+        id: push
+        if: steps.ecr.outputs.image != ''
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: images/worker-${{ matrix.env }}/Dockerfile
+          build-contexts: benchmark=benchmarks/${{ matrix.env }}
+          build-args: BENCHMARK_SHA=${{ steps.in.outputs.sha }}
+          platforms: linux/arm64
+          push: true
+          tags: ${{ steps.ecr.outputs.image }}
+          cache-from: type=gha,scope=worker-${{ matrix.env }}
+
+      - name: Summary
+        if: steps.push.outputs.digest != ''
+        env:
+          IMAGE: ${{ steps.ecr.outputs.image }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+          BENCHMARK_SHA: ${{ steps.in.outputs.sha }}
+        run: echo "$ENV_ID → \`$IMAGE\` digest \`$DIGEST\` benchmark_sha \`$BENCHMARK_SHA\`" >> "$GITHUB_STEP_SUMMARY"
