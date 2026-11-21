@@ -34,7 +34,7 @@ locals {
   # app => [policy blocks, memory MB, timeout s, env]
   functions = {
     "api"                       = { policies = ["table", "runs_read", "sfn", "vm_stop", "origin"], memory = 512, timeout = 15, env = local.api_env }
-    "api-stream"                = { policies = ["table_read", "origin"], memory = 256, timeout = 900, env = merge(local.common_env, { ORIGIN_VERIFY_PARAM = aws_ssm_parameter.origin_verify.name }) }
+    "api-stream"                = { policies = ["table_read", "origin"], memory = 256, timeout = 900, env = merge(local.common_env, { ORIGIN_VERIFY_PARAM = aws_ssm_parameter.origin_verify.name, OIDC_ISSUER = local.issuer, OIDC_CLIENT_ID = aws_cognito_user_pool_client.knapview.id }) }
     "instances"                 = { policies = ["table", "runs_rw"], memory = 512, timeout = 60, env = local.common_env }
     "output"                    = { policies = ["table", "runs_rw"], memory = 1024, timeout = 120, env = local.output_env }
     "orchestrator-prepare"      = { policies = ["table"], memory = 256, timeout = 30, env = local.orchestrator_env }

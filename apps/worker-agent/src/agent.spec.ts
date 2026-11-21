@@ -114,7 +114,7 @@ describe('runJob', () => {
   it('local run: one process per shard, progress, raw uploads, then state done (no Step Functions)', async () => {
     job(null);
     const result = await runJob(JOB_URI, deps('ok', new Imds('http://127.0.0.1:9')));
-    expect(result).toEqual({ rawKeys: [`runs/${RUN_ID}/python/raw-0.json`, `runs/${RUN_ID}/python/raw-1.json`], processes: 2, vm: null });
+    expect(result).toEqual({ rawKeys: [`runs/${RUN_ID}/python/raw-0.json`, `runs/${RUN_ID}/python/raw-1.json`], processes: 2, vcpus: expect.any(Number), vm: null });
     expect(s3.commandCalls(PutObjectCommand).map((c) => c.args[0].input.Key).sort()).toEqual(result.rawKeys); // parallel uploads
     const all = updates();
     expect(all.every((u) => u.UpdateExpression?.includes('#version = #version + :one'))).toBe(true);

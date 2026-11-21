@@ -1,5 +1,6 @@
 import {
   INSTANCES_FILE_NAME,
+  isTerminalStatus,
   instanceSetSchema,
   PHASES,
   rawFileSchema,
@@ -14,6 +15,7 @@ import {
 import { buildRunFile, gzipJson, validateRunFile, type ServerBlock } from '@ks/output';
 import { nowIso, type Stores } from '@ks/persistence';
 import { instancesKeyOf } from '../../instances/src/instance-step';
+import { RunCancelledError } from '../../orchestrator/src/steps';
 
 /** One Parallel branch result: the worker's SendTaskSuccess output plus its env. */
 export type EnvResult = WorkerResult & { env: Environment };
@@ -32,6 +34,8 @@ export async function formatRun(stores: Stores, code: CodeInfo, runId: string, r
   const now = nowIso();
   // Boot ends when the first worker started; execution ends now; output starts now.
   const run = await stores.repo.update(runId, (r) => {
+    // A cancel (StopExecution) can land while this Lambda runs: never revive a finished run.
+    if (isTerminalStatus(r.status)) return undefined;
     const started = Object.values(r.envs).map((e) => e?.startedAt).filter((s): s is string => !!s).sort()[0] ?? now;
     const bootStart = r.phases.boot?.start ?? started;
     return {
@@ -41,6 +45,7 @@ export async function formatRun(stores: Stores, code: CodeInfo, runId: string, r
     };
   });
   if (!run) throw new Error(`run ${runId} not found`);
+  if (run.status !== 'formatting') throw new RunCancelledError(runId);
   const instanceSet = instanceSetSchema.parse(await stores.store.getJson(instancesKeyOf(run.request)));
   const phases_s = Object.fromEntries(PHASES.map((p) => [p, seconds(run.phases[p]?.start, run.phases[p]?.end)])) as ServerBlock['phases_s'];
 
@@ -52,7 +57,7 @@ export async function formatRun(stores: Stores, code: CodeInfo, runId: string, r
       run_id: runId,
       request: run.request,
       code: { benchmark_sha: code.benchmarkSha[env] ?? null, server_version: code.serverVersion, image_digest: code.imageDigest[env] ?? null },
-      vm: result.vm && { type: result.vm.type, market: result.vm.market, vcpus: result.processes, region: code.region },
+      vm: result.vm && { type: result.vm.type, market: result.vm.market, vcpus: result.vcpus ?? result.processes, region: code.region },
       processes: result.processes,
       phases_s,
     };
@@ -79,6 +84,6 @@ export async function formatRun(stores: Stores, code: CodeInfo, runId: string, r
   };
   await stores.store.putJson(s3Keys.manifest(runId), manifest);
   const outputs = { manifest: s3Keys.manifest(runId), files };
-  await stores.repo.update(runId, (r) => ({ ...r, outputs }));
+  await stores.repo.update(runId, (r) => (isTerminalStatus(r.status) ? undefined : { ...r, outputs }));
   return outputs;
 }

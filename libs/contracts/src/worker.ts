@@ -38,6 +38,8 @@ export type WorkerEnv = z.infer<typeof workerEnvSchema>;
 export const workerResultSchema = z.strictObject({
   rawKeys: z.array(z.string().min(1)).min(1),
   processes: z.number().int().min(1),
+  /** vCPUs of the worker machine (run file `server.vm.vcpus`); processes can be fewer. */
+  vcpus: z.number().int().min(1).optional(),
   vm: vmSchema.nullable(),
 });
 export type WorkerResult = z.infer<typeof workerResultSchema>;

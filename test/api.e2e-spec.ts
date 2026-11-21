@@ -29,6 +29,13 @@ describe('access', () => {
     const res = await http().get(`${API}/runs`).expect(401);
     expect(res.headers['content-type']).toContain('application/problem+json');
     await http().get(`${API}/algorithms`).set({ authorization: 'Bearer a.b.c' }).expect(401);
+    // A signed token of another issuer of the same mock server (no token_use/client_id claims).
+    const other = await fetch(`${process.env.OIDC_ISSUER!.replace(/\/knapsack$/, '/other')}/token`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'client_credentials', client_id: 'knapview-local', client_secret: 'local', scope: 'openid' }),
+    }).then((r) => r.json() as Promise<{ access_token: string }>);
+    await http().get(`${API}/algorithms`).set({ authorization: `Bearer ${other.access_token}` }).expect(401);
     const catalog = await http().get(`${API}/algorithms`).set(auth()).expect(200);
     expect(Object.keys(catalog.body)).toEqual(['matlab', 'python']);
   });

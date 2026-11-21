@@ -180,7 +180,7 @@ async function execute(job: WorkerJob, deps: AgentDeps, log: (line: string) => v
       return rawKey;
     }),
   );
-  const result: WorkerResult = { rawKeys, processes, vm };
+  const result: WorkerResult = { rawKeys, processes, vcpus: deps.cpus, vm };
   await updateEnv(deps.ddb, job, { state: 'done' });
   if (job.taskToken) await deps.sfn.send(new SendTaskSuccessCommand({ taskToken: job.taskToken, output: JSON.stringify(result) }));
   return result;

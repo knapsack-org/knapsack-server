@@ -1,4 +1,4 @@
-import { LIMITS, s3Keys, type Environment, type Run } from '@ks/contracts';
+import { isTerminalStatus, LIMITS, s3Keys, type Environment, type Run } from '@ks/contracts';
 import type { Stores } from '@ks/persistence';
 import { instancesStep } from '../../instances/src/instance-step';
 import { formatRun, type CodeInfo, type EnvResult } from '../../output/src/format-run';
@@ -65,7 +65,8 @@ export class LocalRunner implements RunStarter {
     while (!signal.aborted) {
       const run = await d.repo.get(runId);
       const progress = run?.envs[env];
-      if (!run || !progress) throw new RunCancelledError(runId);
+      // a failed or cancelled run (the other env failed): stop polling
+      if (!run || !progress || isTerminalStatus(run.status)) throw new RunCancelledError(runId);
       if (progress.state === 'failed') throw Object.assign(new Error(`${env} worker failed`), { name: 'WorkerFailed' });
       if (progress.state === 'done') return this.collect(d, runId, env, progress.processes);
       // The worker-agent writes env states only; the run status follows the first running env.
