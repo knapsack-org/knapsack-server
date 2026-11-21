@@ -2,7 +2,7 @@
 
 Node.js micro-services that run the knapsack benchmarks ([GNU Octave](https://github.com/knapsack-org/knapsack-benchmark-matlab) and [Python](https://github.com/knapsack-org/knapsack-benchmark-python)) on demand for [Knapview](https://github.com/knapsack-org/knapview), with live progress (SSE) and a Node output formatter that writes `schema_version` 4 run files.
 
-**Status:** plan 1, Phase 2 done: lanes A and B merged, benchmark SHAs pinned, catalog committed, parity and real-image local runs pass. Knapview's side (lane C) waits for the owner. `infra/` is validated, never applied.
+**Status:** plan 1 done (2026-11-21): everything runs locally under docker-compose with the real worker images. Knapview's server pages are merged but hidden on the live site. `infra/` passes `terraform validate` and `terraform plan` (bootstrap 16 creates, prod 120) and has never been applied: plan 2 deploys it (checklist `plan-2-deploy-checklist.md` in the vault).
 
 The plan, decisions and design notes live in the project vault, not in this repo:
 `C:\Vaults\knapsack\docs\shared\knapsack-server\plan.md` (source of truth), `decisions.md` (deviations), lane briefs `lane-a.md` … `lane-c.md`, and ADRs `context/decisions/0013-knapsack-server-architecture.md`, `0014-benchmark-run-request-raw-output.md`.
