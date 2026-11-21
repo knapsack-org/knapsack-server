@@ -15,3 +15,5 @@ tfplan
 .terraform.tfstate.lock.info
 infra/**/.build/
 .DS_Store
+*.tfvars
+!*.tfvars.example
