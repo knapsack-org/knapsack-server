@@ -30,6 +30,17 @@ describe('Ec2Launcher', () => {
     expect(ec2.commandCalls(RunInstancesCommand)).toHaveLength(1);
   });
 
+  it('tries Spot in every subnet before on-demand', async () => {
+    const two = new Ec2Launcher(ec2 as unknown as EC2Client, { launchTemplates: { matlab: 'lt-m', python: 'lt-p' }, subnetIds: ['subnet-1', 'subnet-2'] });
+    ec2.on(RunInstancesCommand).rejectsOnce(capacityError()).resolvesOnce({ Instances: [{ InstanceId: 'i-3', InstanceType: 'c7g.xlarge' }] });
+    expect(await two.launch(request)).toMatchObject({ instanceId: 'i-3', market: 'spot' });
+    expect(ec2.commandCalls(RunInstancesCommand).map((c) => c.args[0].input.SubnetId)).toEqual(['subnet-1', 'subnet-2']);
+    ec2.reset();
+    ec2.on(RunInstancesCommand).rejectsOnce(capacityError()).rejectsOnce(capacityError()).resolves({ Instances: [{ InstanceId: 'i-4' }] });
+    expect(await two.launch(request)).toMatchObject({ instanceId: 'i-4', market: 'on-demand' });
+    expect(ec2.commandCalls(RunInstancesCommand).map((c) => c.args[0].input.SubnetId)).toEqual(['subnet-1', 'subnet-2', 'subnet-1']);
+  });
+
   it('terminates the run VMs and old VMs', async () => {
     const old = new Date(Date.now() - 50 * 60_000);
     ec2.on(DescribeInstancesCommand).resolves({ Reservations: [{ Instances: [{ InstanceId: 'i-old', LaunchTime: old }, { InstanceId: 'i-new', LaunchTime: new Date() }] }] });

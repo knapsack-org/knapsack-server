@@ -38,17 +38,21 @@ export class Ec2Launcher implements WorkerLauncher {
   ) {}
 
   async launch(request: LaunchRequest): Promise<Vm> {
+    const subnets = this.options.subnetIds.length ? this.options.subnetIds : [undefined];
     if (request.market === 'spot') {
-      try {
-        return await this.run(request, 'spot');
-      } catch (err) {
-        if (!SPOT_FALLBACK_ERRORS.has(errorCode(err))) throw err;
+      // Spot capacity differs per availability zone: try every subnet before paying on-demand.
+      for (const subnet of subnets) {
+        try {
+          return await this.run(request, 'spot', subnet);
+        } catch (err) {
+          if (!SPOT_FALLBACK_ERRORS.has(errorCode(err))) throw err;
+        }
       }
     }
-    return this.run(request, 'on-demand');
+    return this.run(request, 'on-demand', subnets[0]);
   }
 
-  private async run(request: LaunchRequest, market: Vm['market']): Promise<Vm> {
+  private async run(request: LaunchRequest, market: Vm['market'], subnet: string | undefined): Promise<Vm> {
     // The user-data reads JOB_URI from the `knapsack:job` tag through IMDS (launch template: instance_metadata_tags).
     const tags = [
       { Key: 'Project', Value: 'knapsack' },
@@ -56,7 +60,6 @@ export class Ec2Launcher implements WorkerLauncher {
       { Key: 'knapsack:env', Value: request.env },
       { Key: 'knapsack:job', Value: request.jobUri },
     ];
-    const subnet = this.options.subnetIds[0];
     const res = await this.ec2.send(
       new RunInstancesCommand({
         MinCount: 1,

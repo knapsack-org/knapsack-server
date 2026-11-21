@@ -1,9 +1,9 @@
 import { CanActivate, ExecutionContext, Inject, Injectable, UnauthorizedException } from '@nestjs/common';
 import { CACHE_CONTROL, ORIGIN_VERIFY_HEADER } from '@ks/contracts';
-import { PROBLEM_CONTENT_TYPE } from '@ks/observability';
+import { getObservability, PROBLEM_CONTENT_TYPE } from '@ks/observability';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { bearerToken, originChecker, type TokenVerifier } from './access';
-import { TOKEN_VERIFIER } from './tokens';
+import { SERVICE_NAME, TOKEN_VERIFIER } from './tokens';
 
 /** Request with the caller's Cognito / mock-OIDC subject (stored as `createdBy`, never shown). */
 export type AuthedRequest = Request & { user?: { sub: string } };
@@ -18,7 +18,10 @@ export class JwtGuard implements CanActivate {
     if (!token) throw new UnauthorizedException('A bearer token is required.');
     try {
       req.user = await this.verify(token);
-    } catch {
+    } catch (err) {
+      // The reason only (jose code such as ERR_JWT_EXPIRED, or our claim check), never the token.
+      const reason = (err as { code?: string }).code ?? (err instanceof Error ? err.message : String(err));
+      getObservability(SERVICE_NAME).logger.warn('token rejected', { reason });
       throw new UnauthorizedException('The token is not valid.');
     }
     return true;
