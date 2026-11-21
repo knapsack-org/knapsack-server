@@ -84,6 +84,7 @@
       "exact": true,
       "reference": false,
       "config": {
+        "time_limit_s": 10,
         "repeats": 3
       }
     },
@@ -592,9 +593,15 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "repeats"
+          "repeats",
+          "time_limit_s"
         ],
         "properties": {
+          "time_limit_s": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 300
+          },
           "repeats": {
             "type": "integer",
             "minimum": 1

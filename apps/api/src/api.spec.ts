@@ -26,6 +26,13 @@ describe('RequestValidator', () => {
     expect(rejected(Buffer.from('nope'))).toMatchObject({ status: 400, errors: [{ path: '' }] });
   });
 
+  it('bounds ilp.time_limit_s with the real catalog (0 < t <= 300)', () => {
+    const real = new RequestValidator(loadCatalog('libs/catalog'));
+    expect(() => real.validate({ algorithm_config: { ilp: { time_limit_s: 30 } } })).not.toThrow();
+    expect(() => real.validate({ algorithm_config: { ilp: { time_limit_s: 0 } } })).toThrow();
+    expect(() => real.validate({ algorithm_config: { ilp: { time_limit_s: 301 } } })).toThrow();
+  });
+
   it('returns a typed problem with field errors', () => {
     expect(rejected({ seed: -1 })).toMatchObject({ type: PROBLEM_TYPES.invalidRequest, status: 400, errors: [{ path: 'seed' }] });
     expect(rejected({ algorithms: ['ilp'], algorithm_config: { bnb: {} } }).errors).toEqual([

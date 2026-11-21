@@ -1,4 +1,4 @@
 {
-  "python": { "repo": "knapsack-org/knapsack-benchmark-python", "sha": "6142808aae31065c4ba1b702b505cef6a876c66d" },
-  "matlab": { "repo": "knapsack-org/knapsack-benchmark-matlab", "sha": "add5c9a6382d724c0db31cff3fa638c5907e67ca" }
+  "python": { "repo": "knapsack-org/knapsack-benchmark-python", "sha": "5f9226f3335a875425fb1a00caf9f632b529943c" },
+  "matlab": { "repo": "knapsack-org/knapsack-benchmark-matlab", "sha": "85f97a39962dcff45dc74bf1d07f00201906d48b" }
 }
