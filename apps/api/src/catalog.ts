@@ -36,6 +36,14 @@ export class RequestValidator {
   constructor(private readonly catalog: AlgorithmCatalog) {}
 
   validate(body: unknown): RunRequest {
+    // On Lambda (CloudFront → HTTP API → serverless-express) the JSON parser can leave the raw Buffer as the body.
+    if (Buffer.isBuffer(body)) {
+      try {
+        body = JSON.parse(body.toString('utf8'));
+      } catch {
+        throw invalidRequest([{ path: '', message: 'The body is not JSON.' }]);
+      }
+    }
     const parsed = runRequestSchema.safeParse(body ?? {});
     if (!parsed.success) throw invalidRequest(parsed.error.issues.map((i) => ({ path: i.path.map(String).join('.'), message: i.message })));
     const request = parsed.data;

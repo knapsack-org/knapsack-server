@@ -21,6 +21,9 @@ describe('RequestValidator', () => {
   it('fills defaults and accepts known algorithms with valid config', () => {
     expect(validator.validate(undefined).environments).toEqual(['matlab', 'python']);
     expect(validator.validate({ algorithms: ['ilp'], algorithm_config: { ilp: { repeats: 2 }, dp: { repeats: 1 } } }).algorithms).toEqual(['ilp']);
+    // Lambda: a raw JSON Buffer body (AWS 400 "Unrecognized keys: 0, 1, …") is parsed; a non-JSON one is a 400.
+    expect(validator.validate(Buffer.from(JSON.stringify({ seed: 7 }))).seed).toBe(7);
+    expect(rejected(Buffer.from('nope'))).toMatchObject({ status: 400, errors: [{ path: '' }] });
   });
 
   it('returns a typed problem with field errors', () => {
