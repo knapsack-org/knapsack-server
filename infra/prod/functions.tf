@@ -119,7 +119,7 @@ data "aws_iam_policy_document" "block_vm_start" {
   statement {
     sid       = "RunTaggedVms"
     actions   = ["ec2:RunInstances"]
-    resources = ["arn:aws:ec2:${var.region}:${local.account}:instance/*", "arn:aws:ec2:${var.region}:${local.account}:volume/*", "arn:aws:ec2:${var.region}:${local.account}:network-interface/*"]
+    resources = ["arn:aws:ec2:${var.region}:${local.account}:instance/*", "arn:aws:ec2:${var.region}:${local.account}:volume/*"]
     condition {
       test     = "StringEquals"
       variable = "aws:RequestTag/Project"
@@ -133,6 +133,8 @@ data "aws_iam_policy_document" "block_vm_start" {
       [for lt in aws_launch_template.worker : lt.arn],
       aws_subnet.public[*].arn,
       [aws_security_group.worker.arn, "arn:aws:ec2:${var.region}::image/*"],
+      # Created by the launch without tags (the launcher tags only instance and volume): scoped by template, subnet, group.
+      ["arn:aws:ec2:${var.region}:${local.account}:network-interface/*", "arn:aws:ec2:${var.region}:${local.account}:spot-instances-request/*"],
     )
   }
   statement {
