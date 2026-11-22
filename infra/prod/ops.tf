@@ -44,15 +44,14 @@ resource "aws_cognito_user_pool_client" "knapview" {
   allowed_oauth_flows                  = ["code"]
   allowed_oauth_scopes                 = ["openid", "email", "profile"]
   supported_identity_providers         = ["COGNITO"]
-  # /run/ stays until the Knapview build that signs in at /simulation/ is live; then drop it.
-  callback_urls                 = ["https://${var.site_host}/run/", "https://${var.site_host}/simulation/"]
-  logout_urls                   = ["https://${var.site_host}/"]
-  explicit_auth_flows           = ["ALLOW_REFRESH_TOKEN_AUTH", "ALLOW_USER_SRP_AUTH"]
-  prevent_user_existence_errors = "ENABLED"
-  enable_token_revocation       = true
-  access_token_validity         = 60
-  id_token_validity             = 60
-  refresh_token_validity        = 1
+  callback_urls                        = ["https://${var.site_host}/simulation/"]
+  logout_urls                          = ["https://${var.site_host}/"]
+  explicit_auth_flows                  = ["ALLOW_REFRESH_TOKEN_AUTH", "ALLOW_USER_SRP_AUTH"]
+  prevent_user_existence_errors        = "ENABLED"
+  enable_token_revocation              = true
+  access_token_validity                = 60
+  id_token_validity                    = 60
+  refresh_token_validity               = 1
   token_validity_units {
     access_token  = "minutes"
     id_token      = "minutes"
