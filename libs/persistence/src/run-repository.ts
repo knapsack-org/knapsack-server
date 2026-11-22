@@ -4,7 +4,7 @@ import { keys, PHASES, type Run, type RunList, type RunListEntry } from '@ks/con
 
 const isConflict = (err: unknown) => err instanceof ConditionalCheckFailedException || err instanceof TransactionCanceledException;
 
-/** Seconds per finished phase (Server runs table, W-03). */
+/** Seconds per finished phase (Server runs table, W-10). */
 export function phaseSeconds(phases: Run['phases']): RunListEntry['phasesSeconds'] {
   const out: RunListEntry['phasesSeconds'] = {};
   for (const p of PHASES) {

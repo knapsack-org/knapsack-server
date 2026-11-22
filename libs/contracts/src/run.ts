@@ -66,7 +66,7 @@ export type Run = z.infer<typeof runSchema>;
 export const publicRunSchema = z.object(runSchema.omit({ createdBy: true }).shape);
 export type PublicRun = z.infer<typeof publicRunSchema>;
 
-/** DynamoDB `RUNS` / `<createdAt>#<runId>`: one row of the Server runs table (W-03). */
+/** DynamoDB `RUNS` / `<createdAt>#<runId>`: one row of the Server runs table (W-10). */
 export const runListEntrySchema = z.strictObject({
   runId: ulidSchema,
   createdAt: isoDateTimeSchema,
