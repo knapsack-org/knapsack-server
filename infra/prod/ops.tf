@@ -34,7 +34,8 @@ resource "aws_cognito_user_pool_domain" "main" {
   user_pool_id = aws_cognito_user_pool.main.id
 }
 
-# Public client (no secret), authorization code + PKCE for oidc-client-ts in Knapview.
+# Public client (no secret), authorization code + PKCE for oidc-client-ts in Knapview, and SRP for the sign-in
+# form on the Knapview landing page (the password never leaves the browser).
 resource "aws_cognito_user_pool_client" "knapview" {
   name                                 = "knapview"
   user_pool_id                         = aws_cognito_user_pool.main.id
@@ -45,7 +46,7 @@ resource "aws_cognito_user_pool_client" "knapview" {
   supported_identity_providers         = ["COGNITO"]
   callback_urls                        = ["https://${var.site_host}/run/"]
   logout_urls                          = ["https://${var.site_host}/"]
-  explicit_auth_flows                  = ["ALLOW_REFRESH_TOKEN_AUTH"]
+  explicit_auth_flows                  = ["ALLOW_REFRESH_TOKEN_AUTH", "ALLOW_USER_SRP_AUTH"]
   prevent_user_existence_errors        = "ENABLED"
   enable_token_revocation              = true
   access_token_validity                = 60
