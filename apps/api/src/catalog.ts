@@ -1,3 +1,4 @@
+import { randomInt } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BadRequestException } from '@nestjs/common';
@@ -44,7 +45,9 @@ export class RequestValidator {
         throw invalidRequest([{ path: '', message: 'The body is not JSON.' }]);
       }
     }
-    const parsed = runRequestSchema.safeParse(body ?? {});
+    // The server draws the seed unless the caller pins one; it is stored in the run's request, so the run stays reproducible.
+    const given = body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+    const parsed = runRequestSchema.safeParse({ ...given, seed: given.seed ?? randomInt(0, 2_147_483_647) });
     if (!parsed.success) throw invalidRequest(parsed.error.issues.map((i) => ({ path: i.path.map(String).join('.'), message: i.message })));
     const request = parsed.data;
     const errors: FieldErrors = [];

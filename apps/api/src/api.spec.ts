@@ -26,6 +26,12 @@ describe('RequestValidator', () => {
     expect(rejected(Buffer.from('nope'))).toMatchObject({ status: 400, errors: [{ path: '' }] });
   });
 
+  it('draws a seed when the request has none', () => {
+    const seeds = new Set(Array.from({ length: 5 }, () => validator.validate({}).seed));
+    expect(seeds.size).toBeGreaterThan(1);
+    for (const s of seeds) expect(Number.isInteger(s) && s >= 0 && s <= 2_147_483_646).toBe(true);
+  });
+
   it('bounds ilp.time_limit_s with the real catalog (0 < t <= 300)', () => {
     const real = new RequestValidator(loadCatalog('libs/catalog'));
     expect(() => real.validate({ algorithm_config: { ilp: { time_limit_s: 30 } } })).not.toThrow();
