@@ -93,6 +93,34 @@ describe('run lifecycle', () => {
     const list = await http().get(`${API}/runs?limit=1`).set(auth()).expect(200);
     expect(list.body.items[0]).toMatchObject({ runId, status: 'succeeded', instanceCount: 3 });
     await http().post(`${API}/runs/${runId}/cancel`).set(auth()).expect(409);
+
+    // ADR 0022: the python file made self-contained (as Knapview downloads it) is uploaded as a new run.
+    const py = (await http().get(`${API}/runs/${runId}/files/python.json.gz`).set(auth()).expect(200)).body;
+    const byId = new Map(instanceSetSchema.parse(instances.body).instances.map((i) => [i.id, i]));
+    const { file: _file, ...instanceSet } = py.instance_set;
+    const own = {
+      ...py,
+      instance_set: instanceSet,
+      instances: py.instances.map((i: { id: number }) => ({ ...i, weights: byId.get(i.id)!.weights, values: byId.get(i.id)!.values })),
+    };
+    const upload = (body: unknown) => http().post(`${API}/runs/uploads`).set(auth()).send(body as object);
+    await upload({ fileName: 'bad.json', run: py }).expect(400); // still points at the server's instance set
+    await upload({ fileName: 'bad.json', run: { schema_version: 3 } }).expect(400);
+    await upload({ fileName: '', run: own }).expect(400);
+    const up = await upload({ fileName: 'run-local-python.json', run: own }).expect(201);
+    expect(up.body).toEqual({ runId: expect.any(String), status: 'succeeded' });
+    const listed = await http().get(`${API}/runs?limit=5`).set(auth()).expect(200);
+    expect(listed.body.items[0]).toMatchObject({
+      runId: up.body.runId,
+      status: 'succeeded',
+      source: 'upload',
+      fileName: 'run-local-python.json',
+      environments: ['python'],
+      instanceCount: 3,
+    });
+    expect(listed.body.items.find((e: { runId: string }) => e.runId === runId).source).toBe('simulation');
+    const stored = await http().get(`${API}/runs/${up.body.runId}/files/python.json.gz`).set(auth()).expect(200);
+    expect(stored.body).toEqual(own);
   });
 
   it('queues a second run, cancels queued and running runs, then starts the next', async () => {

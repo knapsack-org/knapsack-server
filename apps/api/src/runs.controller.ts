@@ -21,20 +21,24 @@ import {
   INSTANCES_FILE_NAME,
   LIMITS,
   PROBLEM_TYPES,
+  PROJECTS,
   runListQuerySchema,
   s3Keys,
   ulidSchema,
+  uploadRunBodySchema,
   type AlgorithmCatalog,
   type CreateRunResponse,
   type PublicRun,
   type Run,
   type RunList,
+  type RunRequest,
 } from '@ks/contracts';
+import { checkUploadedRunFile, gzipJson, OutputValidationError } from '@ks/output';
 import { InvalidCursorError, nowIso, RunStatusReader, toPublicRun } from '@ks/persistence';
 import type { Request, Response } from 'express';
 import { cancel, NotCancellableError, startNext, type Deps } from '../../orchestrator/src/steps';
 import { JwtGuard, type AuthedRequest } from './auth';
-import { RequestValidator } from './catalog';
+import { jsonBody, RequestValidator } from './catalog';
 import { API_CONFIG, CATALOG, DEPS } from './tokens';
 import { ulid } from './ulid';
 
@@ -86,9 +90,52 @@ export class RunsController {
     }
     const now = nowIso();
     const runId = ulid();
-    await repo.create({ runId, version: 1, status: 'queued', request, createdAt: now, createdBy: req.user!.sub, phases: { queued: { start: now, end: null } }, envs: {} });
+    await repo.create({ runId, version: 1, status: 'queued', request, createdAt: now, createdBy: req.user!.sub, phases: { queued: { start: now, end: null } }, envs: {}, source: 'simulation' });
     await startNext(this.deps);
     return { runId, status: (await repo.get(runId))?.status ?? 'queued' };
+  }
+
+  /**
+   * 201: a run file from the user's computer, stored as a succeeded run of source `upload` with a new id (ADR 0022):
+   * `runs/<id>/<env>.json.gz` + the META and list rows. 400 when the file is not a self-contained v4 run file.
+   */
+  @Post('uploads')
+  @HttpCode(201)
+  async upload(@Body() body: unknown, @Req() req: AuthedRequest): Promise<CreateRunResponse> {
+    const parsed = uploadRunBodySchema.safeParse(jsonBody(body));
+    if (!parsed.success) throw parsed.error;
+    const { fileName, run: file } = parsed.data;
+    try {
+      checkUploadedRunFile(file);
+    } catch (err) {
+      if (err instanceof OutputValidationError) throw new BadRequestException({ type: PROBLEM_TYPES.invalidRequest, message: err.message });
+      throw err;
+    }
+    const env = file.project === PROJECTS.matlab ? 'matlab' : 'python';
+    const { seed, ...instances } = file.instance_config as { seed: number } & RunRequest['instances'];
+    // What the file ran, as a request (never re-validated: the server limits apply to new runs, not to uploads).
+    const request: RunRequest = {
+      environments: [env],
+      seed,
+      instances,
+      algorithms: (file.algorithms as { id: string }[]).map((a) => a.id),
+      algorithm_config: {},
+    };
+    const runId = ulid();
+    await this.deps.store.putGzip(s3Keys.runObject(runId, `${env}.json.gz`), gzipJson(file));
+    await this.deps.repo.create({
+      runId,
+      version: 1,
+      status: 'succeeded',
+      request,
+      createdAt: nowIso(),
+      createdBy: req.user!.sub,
+      phases: {},
+      envs: {},
+      source: 'upload',
+      fileName,
+    });
+    return { runId, status: 'succeeded' };
   }
 
   @Get()

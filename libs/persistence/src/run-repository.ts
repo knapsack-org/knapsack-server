@@ -23,6 +23,8 @@ export function listEntry(run: Run): RunListEntry {
     instanceCount: run.request.instances.count,
     algorithms: run.request.algorithms ?? [],
     phasesSeconds: phaseSeconds(run.phases),
+    ...(run.source && { source: run.source }),
+    ...(run.fileName && { fileName: run.fileName }),
   };
 }
 

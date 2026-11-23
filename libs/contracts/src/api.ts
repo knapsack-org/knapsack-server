@@ -28,6 +28,16 @@ export const PROBLEM_TYPES = {
 export const createRunResponseSchema = z.strictObject({ runId: ulidSchema, status: runStatusSchema });
 export type CreateRunResponse = z.infer<typeof createRunResponseSchema>;
 
+/**
+ * `POST /api/v1/runs/uploads` → 201 (ADR 0022): a self-contained run file (v4) from Knapview, stored as a succeeded
+ * run of source `upload`. `run` is checked against run-v4.schema.json by the API.
+ */
+export const uploadRunBodySchema = z.strictObject({
+  fileName: z.string().trim().min(1).max(255),
+  run: z.record(z.string(), z.unknown()),
+});
+export type UploadRunBody = z.infer<typeof uploadRunBodySchema>;
+
 /** `GET /api/v1/runs/{id}/events` (P5, PLAN §8): `run` = full PublicRun on each version change, `end` on a terminal status. */
 export const SSE_EVENTS = { run: 'run', end: 'end' } as const;
 export const SSE_HEARTBEAT_MS = 15_000;

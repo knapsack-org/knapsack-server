@@ -15,6 +15,9 @@ export function configureApi(app: NestExpressApplication): void {
   const config = app.get<ApiEnv>(API_CONFIG);
   app.setGlobalPrefix(API_PREFIX);
   app.disable('x-powered-by');
+  // Run file uploads (ADR 0022) are about 1 MB. shortcut: Lambda takes at most 6 MB per request; for bigger files,
+  // upload to S3 through a presigned URL instead.
+  app.useBodyParser('json', { limit: '5mb' });
   // Our own ETags (run version); Express's weak ETags would shadow them.
   app.set('etag', false);
   app.use(originVerify(originChecker(config.ORIGIN_VERIFY_PARAM, config.AWS_REGION)));

@@ -129,3 +129,15 @@ export function validateRunFile(file: RunFileV4, algorithmSchemas: RawFile['algo
 }
 
 export const gzipJson = (value: unknown): Buffer => gzipSync(JSON.stringify(value));
+
+/**
+ * An uploaded run file (ADR 0022): v4 against run-v4.schema.json, and self-contained (instances embedded), since the
+ * server holds no instance set for it. Per-algorithm schemas are not checked: the file may use algorithms or settings
+ * this server's catalog does not have.
+ */
+export function checkUploadedRunFile(file: Record<string, unknown>): asserts file is RunFileV4 {
+  runValidator ??= ajv().compile(runV4Schema);
+  check(runValidator, file, 'run file');
+  if ((file.instance_set as { file?: unknown } | undefined)?.file !== undefined)
+    throw new OutputValidationError('run file: instance_set.file must be absent (the instances must be in the file)');
+}

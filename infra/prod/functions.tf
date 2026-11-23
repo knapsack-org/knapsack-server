@@ -33,7 +33,7 @@ locals {
 
   # app => [policy blocks, memory MB, timeout s, env]
   functions = {
-    "api"                       = { policies = ["table", "runs_read", "sfn", "vm_stop", "origin"], memory = 512, timeout = 15, env = local.api_env }
+    "api"                       = { policies = ["table", "runs_read", "runs_upload", "sfn", "vm_stop", "origin"], memory = 512, timeout = 15, env = local.api_env }
     "api-stream"                = { policies = ["table_read", "origin"], memory = 256, timeout = 900, env = merge(local.common_env, { ORIGIN_VERIFY_PARAM = aws_ssm_parameter.origin_verify.name, OIDC_ISSUER = local.issuer, OIDC_CLIENT_ID = aws_cognito_user_pool_client.knapview.id }) }
     "instances"                 = { policies = ["table", "runs_rw"], memory = 512, timeout = 60, env = local.common_env }
     "output"                    = { policies = ["table", "runs_rw"], memory = 1024, timeout = 120, env = local.output_env }
@@ -67,6 +67,15 @@ data "aws_iam_policy_document" "block_runs_read" {
   statement {
     sid       = "RunsRead"
     actions   = ["s3:GetObject"]
+    resources = ["${aws_s3_bucket.runs.arn}/runs/*"]
+  }
+}
+
+# Uploaded run files (ADR 0022): the API writes runs/<id>/<env>.json.gz.
+data "aws_iam_policy_document" "block_runs_upload" {
+  statement {
+    sid       = "RunsUpload"
+    actions   = ["s3:PutObject"]
     resources = ["${aws_s3_bucket.runs.arn}/runs/*"]
   }
 }
@@ -183,15 +192,16 @@ data "aws_iam_policy_document" "block_alerts" {
 
 locals {
   policy_blocks = {
-    table      = data.aws_iam_policy_document.block_table.json
-    table_read = data.aws_iam_policy_document.block_table_read.json
-    runs_read  = data.aws_iam_policy_document.block_runs_read.json
-    runs_rw    = data.aws_iam_policy_document.block_runs_rw.json
-    sfn        = data.aws_iam_policy_document.block_sfn.json
-    vm_stop    = data.aws_iam_policy_document.block_vm_stop.json
-    vm_start   = data.aws_iam_policy_document.block_vm_start.json
-    origin     = data.aws_iam_policy_document.block_origin.json
-    alerts     = data.aws_iam_policy_document.block_alerts.json
+    table       = data.aws_iam_policy_document.block_table.json
+    table_read  = data.aws_iam_policy_document.block_table_read.json
+    runs_read   = data.aws_iam_policy_document.block_runs_read.json
+    runs_rw     = data.aws_iam_policy_document.block_runs_rw.json
+    runs_upload = data.aws_iam_policy_document.block_runs_upload.json
+    sfn         = data.aws_iam_policy_document.block_sfn.json
+    vm_stop     = data.aws_iam_policy_document.block_vm_stop.json
+    vm_start    = data.aws_iam_policy_document.block_vm_start.json
+    origin      = data.aws_iam_policy_document.block_origin.json
+    alerts      = data.aws_iam_policy_document.block_alerts.json
   }
 }
 

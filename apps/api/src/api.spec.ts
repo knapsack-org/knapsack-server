@@ -4,7 +4,7 @@ import { mockClient } from 'aws-sdk-client-mock';
 import { PROBLEM_TYPES, ulidSchema } from '@ks/contracts';
 import { toProblemDetails } from '@ks/observability';
 import { bearerToken, originChecker } from './access';
-import { loadCatalog, RequestValidator } from './catalog';
+import { jsonBody, loadCatalog, RequestValidator } from './catalog';
 import { ulid } from './ulid';
 
 const validator = new RequestValidator(loadCatalog('test/fixtures/catalog'));
@@ -47,6 +47,14 @@ describe('RequestValidator', () => {
     ]);
     expect(rejected({ algorithm_config: { ilp: { repeats: 9 } } }).errors?.[0].path).toBe('algorithm_config.ilp.repeats');
     expect(new RequestValidator({}).validate.bind(new RequestValidator({}), {})).toThrow(BadRequestException);
+  });
+});
+
+describe('jsonBody (Lambda may hand the body over as a raw Buffer)', () => {
+  it('parses a Buffer, passes a parsed body through, refuses a Buffer that is not JSON', () => {
+    expect(jsonBody(Buffer.from('{"fileName":"a.json","run":{}}'))).toEqual({ fileName: 'a.json', run: {} });
+    expect(jsonBody({ a: 1 })).toEqual({ a: 1 });
+    expect(() => jsonBody(Buffer.from('{oops'))).toThrow();
   });
 });
 

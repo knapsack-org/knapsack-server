@@ -29,6 +29,16 @@ type FieldErrors = NonNullable<ProblemDetails['errors']>;
 export const invalidRequest = (errors: FieldErrors) =>
   new BadRequestException({ type: PROBLEM_TYPES.invalidRequest, message: 'The run request is not valid.', errors });
 
+/** On Lambda (CloudFront → HTTP API → serverless-express) the JSON parser can leave the raw Buffer as the body. */
+export function jsonBody(body: unknown): unknown {
+  if (!Buffer.isBuffer(body)) return body;
+  try {
+    return JSON.parse(body.toString('utf8'));
+  } catch {
+    throw invalidRequest([{ path: '', message: 'The body is not JSON.' }]);
+  }
+}
+
 /** POST /runs validation (PLAN §6): zod RunRequest, then catalog ids, then each merged config against its `config` schema (ajv). */
 export class RequestValidator {
   private readonly ajv = new Ajv2020({ allowUnionTypes: true, allErrors: true });
@@ -37,14 +47,7 @@ export class RequestValidator {
   constructor(private readonly catalog: AlgorithmCatalog) {}
 
   validate(body: unknown): RunRequest {
-    // On Lambda (CloudFront → HTTP API → serverless-express) the JSON parser can leave the raw Buffer as the body.
-    if (Buffer.isBuffer(body)) {
-      try {
-        body = JSON.parse(body.toString('utf8'));
-      } catch {
-        throw invalidRequest([{ path: '', message: 'The body is not JSON.' }]);
-      }
-    }
+    body = jsonBody(body);
     // The server draws the seed unless the caller pins one; it is stored in the run's request, so the run stays reproducible.
     const given = body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
     const parsed = runRequestSchema.safeParse({ ...given, seed: given.seed ?? randomInt(0, 2_147_483_647) });

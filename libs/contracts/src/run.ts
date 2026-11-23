@@ -46,6 +46,11 @@ export const runOutputsSchema = z.strictObject({
   files: z.partialRecord(environmentSchema, z.string().min(1)),
 });
 
+/** Where a run's results come from: a server simulation, or a run file uploaded from Knapview (ADR 0022). */
+export const RUN_SOURCES = ['simulation', 'upload'] as const;
+export const runSourceSchema = z.enum(RUN_SOURCES);
+export type RunSource = z.infer<typeof runSourceSchema>;
+
 /** DynamoDB `RUN#<runId>` / `META` (PLAN §4). `version` +1 per update: ETag and SSE `id:`. */
 export const runSchema = z.strictObject({
   runId: ulidSchema,
@@ -59,6 +64,10 @@ export const runSchema = z.strictObject({
   executionArn: z.string().min(1).optional(),
   error: runErrorSchema.optional(),
   outputs: runOutputsSchema.optional(),
+  /** Absent on runs created before uploads existed: a simulation. */
+  source: runSourceSchema.optional(),
+  /** Uploads only: the name of the file that was uploaded. */
+  fileName: z.string().min(1).max(255).optional(),
 });
 export type Run = z.infer<typeof runSchema>;
 
@@ -75,6 +84,8 @@ export const runListEntrySchema = z.strictObject({
   instanceCount: z.number().int().min(1),
   algorithms: z.array(algorithmIdSchema),
   phasesSeconds: z.partialRecord(phaseSchema, z.number().min(0)),
+  source: runSourceSchema.optional(),
+  fileName: z.string().min(1).max(255).optional(),
 });
 export type RunListEntry = z.infer<typeof runListEntrySchema>;
 
