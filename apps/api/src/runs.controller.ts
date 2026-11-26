@@ -19,6 +19,7 @@ import type { ApiEnv } from '@ks/config';
 import {
   CACHE_CONTROL,
   INSTANCES_FILE_NAME,
+  isTerminalStatus,
   LIMITS,
   PROBLEM_TYPES,
   PROJECTS,
@@ -26,6 +27,7 @@ import {
   s3Keys,
   ulidSchema,
   uploadRunBodySchema,
+  type ActiveRunResponse,
   type AlgorithmCatalog,
   type CreateRunResponse,
   type PublicRun,
@@ -34,13 +36,16 @@ import {
   type RunRequest,
 } from '@ks/contracts';
 import { checkUploadedRunFile, gzipJson, OutputValidationError } from '@ks/output';
-import { InvalidCursorError, nowIso, RunStatusReader, toPublicRun } from '@ks/persistence';
+import { InvalidCursorError, nowIso, RunStatusReader, toPublicRun, UserRunConflictError } from '@ks/persistence';
 import type { Request, Response } from 'express';
 import { cancel, NotCancellableError, startNext, type Deps } from '../../orchestrator/src/steps';
 import { JwtGuard, type AuthedRequest } from './auth';
 import { jsonBody, RequestValidator } from './catalog';
 import { API_CONFIG, CATALOG, DEPS } from './tokens';
 import { ulid } from './ulid';
+
+const runInProgress = () =>
+  new ConflictException({ type: PROBLEM_TYPES.runInProgress, message: 'You already have a simulation queued or running; it must end first.' });
 
 /** Downloadable names under `runs/<id>/` (manifest names, PLAN §4). */
 const FILE_NAME = /^(matlab\.json\.gz|python\.json\.gz|instances\.json\.gz|manifest\.json)$/;
@@ -76,7 +81,17 @@ export class RunsController {
     return run;
   }
 
-  /** 202 queued (then started when the lock is free); 503 runs disabled; 400 invalid; 409 queue full (PLAN §4). */
+  /** The caller's queued or running simulation (from the user lock), if any. */
+  private async activeRunOf(sub: string): Promise<string | null> {
+    const runId = await this.deps.repo.userRunId(sub);
+    const run = runId ? await this.deps.repo.get(runId) : undefined;
+    return run && !isTerminalStatus(run.status) ? run.runId : null;
+  }
+
+  /**
+   * 202 queued (then started when the lock is free); 503 runs disabled; 400 invalid; 409 queue full, or 409 run in
+   * progress when the caller already has a queued or running simulation (one per user).
+   */
   @Post()
   @HttpCode(202)
   async create(@Body() body: unknown, @Req() req: AuthedRequest): Promise<CreateRunResponse> {
@@ -85,12 +100,22 @@ export class RunsController {
       throw new ServiceUnavailableException({ type: PROBLEM_TYPES.runsDisabled, message: 'Server runs are disabled.' });
     }
     const request = this.validator.validate(body);
+    const sub = req.user!.sub;
+    const previous = await repo.userRunId(sub);
+    const held = previous ? await repo.get(previous) : undefined;
+    if (held && !isTerminalStatus(held.status)) throw runInProgress();
     if ((await repo.queuedCount()) >= LIMITS.maxQueued) {
       throw new ConflictException({ type: PROBLEM_TYPES.queueFull, message: `At most ${LIMITS.maxQueued} runs can wait.` });
     }
     const now = nowIso();
     const runId = ulid();
-    await repo.create({ runId, version: 1, status: 'queued', request, createdAt: now, createdBy: req.user!.sub, phases: { queued: { start: now, end: null } }, envs: {}, source: 'simulation' });
+    try {
+      await repo.create({ runId, version: 1, status: 'queued', request, createdAt: now, createdBy: sub, phases: { queued: { start: now, end: null } }, envs: {}, source: 'simulation' }, previous);
+    } catch (err) {
+      // Another request of the same user took the lock between the read and the write (double click, two tabs).
+      if (err instanceof UserRunConflictError) throw runInProgress();
+      throw err;
+    }
     await startNext(this.deps);
     return { runId, status: (await repo.get(runId))?.status ?? 'queued' };
   }
@@ -136,6 +161,13 @@ export class RunsController {
       fileName,
     });
     return { runId, status: 'succeeded' };
+  }
+
+  /** `{runId}` of the caller's queued or running simulation, or null (Knapview locks its run form with it). */
+  @Get('active')
+  async active(@Req() req: AuthedRequest, @Res({ passthrough: true }) res: Response): Promise<ActiveRunResponse> {
+    res.setHeader('Cache-Control', CACHE_CONTROL.privateNoStore);
+    return { runId: await this.activeRunOf(req.user!.sub) };
   }
 
   @Get()

@@ -40,6 +40,14 @@ function decodeCursor(cursor: string | undefined): Record<string, unknown> | und
   }
 }
 
+/** `create` refused: the user lock changed since it was read (another simulation of the same user won the race). */
+export class UserRunConflictError extends Error {
+  constructor() {
+    super('the user already has a simulation');
+    this.name = 'UserRunConflictError';
+  }
+}
+
 export class InvalidCursorError extends Error {
   constructor() {
     super('invalid cursor');
@@ -57,17 +65,45 @@ export class RunRepository {
   private metaKey = (runId: string) => ({ PK: keys.runPk(runId), SK: keys.META_SK });
   private listRow = (run: Run) => ({ PK: keys.RUNS_PK, SK: keys.runsSk(run.createdAt, run.runId), ...listEntry(run) });
 
-  /** META + list row, plus a queue row when the run is queued; fails if the run exists. */
-  async create(run: Run): Promise<void> {
-    await this.doc.send(
-      new TransactWriteCommand({
-        TransactItems: [
-          { Put: { TableName: this.table, Item: { ...this.metaKey(run.runId), ...run }, ConditionExpression: 'attribute_not_exists(PK)' } },
-          { Put: { TableName: this.table, Item: this.listRow(run) } },
-          ...(run.status === 'queued' ? [{ Put: { TableName: this.table, Item: { PK: keys.QUEUE_PK, SK: keys.queueSk(run.createdAt, run.runId), runId: run.runId } } }] : []),
-        ],
-      }),
-    );
+  /**
+   * META + list row; a queued run also gets a queue row and takes the user lock, on condition that the lock still
+   * holds `previousUserRun` (read by the caller, undefined = no lock). Fails if the run exists; a moved lock throws
+   * `UserRunConflictError`. Uploads (succeeded) never touch the lock.
+   */
+  async create(run: Run, previousUserRun?: string): Promise<void> {
+    const queued = run.status === 'queued';
+    const items = [
+      { Put: { TableName: this.table, Item: { ...this.metaKey(run.runId), ...run }, ConditionExpression: 'attribute_not_exists(PK)' } },
+      { Put: { TableName: this.table, Item: this.listRow(run) } },
+      ...(queued ? [{ Put: { TableName: this.table, Item: { PK: keys.QUEUE_PK, SK: keys.queueSk(run.createdAt, run.runId), runId: run.runId } } }] : []),
+      ...(queued
+        ? [
+            {
+              Put: {
+                TableName: this.table,
+                Item: { PK: keys.userLockPk(run.createdBy), SK: keys.USER_LOCK_SK, runId: run.runId },
+                ...(previousUserRun
+                  ? { ConditionExpression: 'runId = :prev', ExpressionAttributeValues: { ':prev': previousUserRun } }
+                  : { ConditionExpression: 'attribute_not_exists(PK)' }),
+              },
+            },
+          ]
+        : []),
+    ];
+    try {
+      await this.doc.send(new TransactWriteCommand({ TransactItems: items }));
+    } catch (err) {
+      const reasons = err instanceof TransactionCanceledException ? err.CancellationReasons : undefined;
+      const lock = reasons?.[items.length - 1]?.Code;
+      if (queued && (lock === 'ConditionalCheckFailed' || lock === 'TransactionConflict')) throw new UserRunConflictError();
+      throw err;
+    }
+  }
+
+  /** The user's latest simulation (terminal or not), from the user lock. */
+  async userRunId(sub: string): Promise<string | undefined> {
+    const res = await this.doc.send(new GetCommand({ TableName: this.table, Key: { PK: keys.userLockPk(sub), SK: keys.USER_LOCK_SK }, ConsistentRead: true }));
+    return res.Item?.runId as string | undefined;
   }
 
   async get(runId: string): Promise<Run | undefined> {

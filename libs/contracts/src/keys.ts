@@ -14,6 +14,9 @@ export const keys = {
   /** Conditional put `{runId}` = at most one active run (Q11). */
   LOCK_PK: 'LOCK',
   LOCK_SK: 'ACTIVE',
+  /** `{runId}` = the user's latest simulation; free when that run is terminal (one run per user, never released). */
+  userLockPk: (sub: string) => `USER#${sub}`,
+  USER_LOCK_SK: 'ACTIVE',
   /** Kill switch flag set by cost-guard. */
   CONFIG_PK: 'CONFIG',
   RUNS_ENABLED_SK: 'RUNS_ENABLED',
