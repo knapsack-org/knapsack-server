@@ -20,11 +20,20 @@ export const LIMITS = {
 
 export const REFERENCE_ALGORITHM = 'dp';
 export const DEFAULT_SEED = 2026;
-/** Same values as config_instances.py / kb_config_instances.m. */
-export const DEFAULT_INSTANCE_CONFIG = { count: 100, min_items: 10, max_items: 48, max_coefficient: 100, capacity_ratio: 0.5 } as const;
-
 export const FAMILIES = ['uncorrelated', 'weakly_correlated', 'strongly_correlated'] as const;
 export const familySchema = z.enum(FAMILIES);
+
+/** Instance correlation settings (ADR 0023), same values as config_instances.py / kb_config_instances.m. */
+export const DEFAULT_CORRELATION = { families: [...FAMILIES] as (typeof FAMILIES)[number][], weak_noise_ratio: 0.1, strong_offset_ratio: 0.1 };
+/** Same values as config_instances.py / kb_config_instances.m. */
+export const DEFAULT_INSTANCE_CONFIG = {
+  count: 100,
+  min_items: 10,
+  max_items: 48,
+  max_coefficient: 100,
+  capacity_ratio: 0.5,
+  correlation: DEFAULT_CORRELATION,
+} as const;
 
 export const ulidSchema = z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/);
 export const isoDateTimeSchema = z.iso.datetime();
@@ -37,13 +46,26 @@ export const jsonObjectSchema = z.record(z.string(), z.unknown());
 const positiveInt = z.number().int().min(1);
 export const itemListSchema = z.array(positiveInt);
 
-/** Generator settings without the seed (`parameters.instances`). No request limits here: standalone CLI runs may exceed them. */
+const ratio = z.number().min(0).max(1);
+/** `correlation` block: families rotated in this order (1 to 3 distinct), weak noise and strong offset ratios. */
+export const correlationSchema = z.strictObject({
+  families: z.array(familySchema).min(1).max(FAMILIES.length).refine((f) => new Set(f).size === f.length, 'families must be unique'),
+  weak_noise_ratio: ratio,
+  strong_offset_ratio: ratio,
+});
+export type Correlation = z.infer<typeof correlationSchema>;
+
+/**
+ * Generator settings without the seed (`parameters.instances`). No request limits here: standalone CLI runs may exceed them.
+ * `correlation` is optional: files written before it existed (2026-11-26) used DEFAULT_CORRELATION.
+ */
 export const generatorConfigSchema = z.strictObject({
   count: positiveInt,
   min_items: positiveInt,
   max_items: positiveInt,
   max_coefficient: positiveInt,
   capacity_ratio: z.number().gt(0).lt(1),
+  correlation: correlationSchema.optional(),
 });
 
 /** `instance_config` of raw, instance-set and run files: the seed plus the generator settings. */

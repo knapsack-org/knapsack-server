@@ -92,7 +92,24 @@
         "min_items": { "type": "integer", "minimum": 1 },
         "max_items": { "type": "integer", "minimum": 1 },
         "max_coefficient": { "type": "integer", "minimum": 1 },
-        "capacity_ratio": { "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1 }
+        "capacity_ratio": { "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1 },
+        "correlation": { "$ref": "#/$defs/correlation" }
+      }
+    },
+    "correlation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["families", "weak_noise_ratio", "strong_offset_ratio"],
+      "properties": {
+        "families": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": { "enum": ["uncorrelated", "weakly_correlated", "strongly_correlated"] }
+        },
+        "weak_noise_ratio": { "type": "number", "minimum": 0, "maximum": 1 },
+        "strong_offset_ratio": { "type": "number", "minimum": 0, "maximum": 1 }
       }
     },
     "instanceConfig": {
@@ -105,7 +122,8 @@
         "min_items": { "type": "integer", "minimum": 1 },
         "max_items": { "type": "integer", "minimum": 1 },
         "max_coefficient": { "type": "integer", "minimum": 1 },
-        "capacity_ratio": { "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1 }
+        "capacity_ratio": { "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1 },
+        "correlation": { "$ref": "#/$defs/correlation" }
       }
     },
     "environment": {

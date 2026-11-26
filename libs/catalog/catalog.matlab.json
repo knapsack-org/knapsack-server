@@ -103,10 +103,55 @@
       }
     },
     {
+      "id": "qc",
+      "label": "QC (QUBO + Tabu Search) (slack-optimal)",
+      "description": "Heuristic (quantum computing experiments): today the QUBO variant B code, the knapsack written as a QUBO minimised by a multi-start tabu search, then decoded and repaired. Its modules also hold a simulated QAOA and a ratio greedy.",
+      "short_label": "QC",
+      "exact": false,
+      "reference": false,
+      "config": {
+        "penalty": "auto",
+        "tabu": {
+          "mode": "slack-optimal",
+          "restarts": 20,
+          "max_iter_factor": 100,
+          "stall_factor": 20,
+          "tenure_min": 10
+        },
+        "qaoa": {
+          "layers": 2,
+          "shots": 200,
+          "grid": 12,
+          "refine": 4,
+          "max_qubits": 20
+        },
+        "repeats": 1
+      }
+    },
+    {
       "id": "qubo",
-      "label": "QUBO + Tabu Search (slack-optimal)",
-      "description": "Heuristic: the knapsack written as a QUBO (capacity as a squared penalty with a binary-encoded slack), minimised by a multi-start tabu search, then decoded and repaired if infeasible.",
-      "short_label": "QUBO",
+      "label": "QUBO A + Tabu Search (slack-optimal)",
+      "description": "Variant A. Heuristic: the knapsack written as a QUBO (capacity as a squared penalty with a binary-encoded slack), minimised by a multi-start tabu search, then decoded and repaired if infeasible.",
+      "short_label": "QUBO A",
+      "exact": false,
+      "reference": false,
+      "config": {
+        "penalty": "auto",
+        "tabu": {
+          "mode": "slack-optimal",
+          "restarts": 20,
+          "max_iter_factor": 100,
+          "stall_factor": 20,
+          "tenure_min": 10
+        },
+        "repeats": 1
+      }
+    },
+    {
+      "id": "qubo_b",
+      "label": "QUBO B + Tabu Search (slack-optimal)",
+      "description": "Variant B (same code as variant A for now). Heuristic: the knapsack written as a QUBO (capacity as a squared penalty with a binary-encoded slack), minimised by a multi-start tabu search, then decoded and repaired if infeasible.",
+      "short_label": "QUBO B",
       "exact": false,
       "reference": false,
       "config": {
@@ -797,6 +842,213 @@
         }
       }
     },
+    "qc": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "entry": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "label",
+          "description",
+          "short_label",
+          "exact",
+          "reference",
+          "config"
+        ],
+        "properties": {
+          "id": {
+            "enum": [
+              "qc"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "short_label": {
+            "type": "string"
+          },
+          "exact": {
+            "type": "boolean"
+          },
+          "reference": {
+            "type": "boolean"
+          },
+          "config": {
+            "type": "object"
+          }
+        }
+      },
+      "config": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "penalty",
+          "tabu",
+          "qaoa",
+          "repeats"
+        ],
+        "properties": {
+          "penalty": {
+            "type": [
+              "string",
+              "number"
+            ]
+          },
+          "tabu": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "mode",
+              "restarts",
+              "max_iter_factor",
+              "stall_factor",
+              "tenure_min"
+            ],
+            "properties": {
+              "mode": {
+                "enum": [
+                  "slack-optimal",
+                  "all-bits"
+                ]
+              },
+              "restarts": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "max_iter_factor": {
+                "type": "number",
+                "minimum": 0
+              },
+              "stall_factor": {
+                "type": "number",
+                "minimum": 0
+              },
+              "tenure_min": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "qaoa": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "layers",
+              "shots",
+              "grid",
+              "refine",
+              "max_qubits"
+            ],
+            "properties": {
+              "layers": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "shots": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "grid": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "refine": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "max_qubits": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 26
+              }
+            }
+          },
+          "repeats": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "details": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "penalty",
+          "variables",
+          "slack_bits",
+          "model_memory_bytes",
+          "energy",
+          "iterations",
+          "raw_items",
+          "raw_value",
+          "raw_weight",
+          "feasible_before_repair",
+          "repaired",
+          "build_time_s",
+          "solve_time_s",
+          "decode_time_s"
+        ],
+        "properties": {
+          "penalty": {
+            "type": "number"
+          },
+          "variables": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "slack_bits": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "model_memory_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "energy": {
+            "type": "number"
+          },
+          "iterations": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "raw_items": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "raw_value": {
+            "type": "number"
+          },
+          "raw_weight": {
+            "type": "number"
+          },
+          "feasible_before_repair": {
+            "type": "boolean"
+          },
+          "repaired": {
+            "type": "boolean"
+          },
+          "build_time_s": {
+            "type": "number",
+            "minimum": 0
+          },
+          "solve_time_s": {
+            "type": "number",
+            "minimum": 0
+          },
+          "decode_time_s": {
+            "type": "number",
+            "minimum": 0
+          }
+        }
+      }
+    },
     "qubo": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "entry": {
@@ -815,6 +1067,178 @@
           "id": {
             "enum": [
               "qubo"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "short_label": {
+            "type": "string"
+          },
+          "exact": {
+            "type": "boolean"
+          },
+          "reference": {
+            "type": "boolean"
+          },
+          "config": {
+            "type": "object"
+          }
+        }
+      },
+      "config": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "penalty",
+          "tabu",
+          "repeats"
+        ],
+        "properties": {
+          "penalty": {
+            "type": [
+              "string",
+              "number"
+            ]
+          },
+          "tabu": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "mode",
+              "restarts",
+              "max_iter_factor",
+              "stall_factor",
+              "tenure_min"
+            ],
+            "properties": {
+              "mode": {
+                "enum": [
+                  "slack-optimal",
+                  "all-bits"
+                ]
+              },
+              "restarts": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "max_iter_factor": {
+                "type": "number",
+                "minimum": 0
+              },
+              "stall_factor": {
+                "type": "number",
+                "minimum": 0
+              },
+              "tenure_min": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "repeats": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "details": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "penalty",
+          "variables",
+          "slack_bits",
+          "model_memory_bytes",
+          "energy",
+          "iterations",
+          "raw_items",
+          "raw_value",
+          "raw_weight",
+          "feasible_before_repair",
+          "repaired",
+          "build_time_s",
+          "solve_time_s",
+          "decode_time_s"
+        ],
+        "properties": {
+          "penalty": {
+            "type": "number"
+          },
+          "variables": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "slack_bits": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "model_memory_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "energy": {
+            "type": "number"
+          },
+          "iterations": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "raw_items": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "raw_value": {
+            "type": "number"
+          },
+          "raw_weight": {
+            "type": "number"
+          },
+          "feasible_before_repair": {
+            "type": "boolean"
+          },
+          "repaired": {
+            "type": "boolean"
+          },
+          "build_time_s": {
+            "type": "number",
+            "minimum": 0
+          },
+          "solve_time_s": {
+            "type": "number",
+            "minimum": 0
+          },
+          "decode_time_s": {
+            "type": "number",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "qubo_b": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "entry": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "label",
+          "description",
+          "short_label",
+          "exact",
+          "reference",
+          "config"
+        ],
+        "properties": {
+          "id": {
+            "enum": [
+              "qubo_b"
             ]
           },
           "label": {

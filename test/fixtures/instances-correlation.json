@@ -1,0 +1,225 @@
+{
+  "note": "knapsack-benchmark-python and -matlab output (identical) for this instance_config, 2026-11-26",
+  "instance_config": {
+    "seed": 5,
+    "count": 6,
+    "min_items": 10,
+    "max_items": 14,
+    "max_coefficient": 100,
+    "capacity_ratio": 0.5,
+    "correlation": {
+      "families": [
+        "strongly_correlated",
+        "weakly_correlated"
+      ],
+      "weak_noise_ratio": 0.3,
+      "strong_offset_ratio": 0.25
+    }
+  },
+  "instances": [
+    {
+      "id": 1,
+      "family": "strongly_correlated",
+      "n": 10,
+      "capacity": 184,
+      "weights": [
+        1,
+        79,
+        54,
+        76,
+        20,
+        32,
+        29,
+        8,
+        8,
+        61
+      ],
+      "values": [
+        26,
+        104,
+        79,
+        101,
+        45,
+        57,
+        54,
+        33,
+        33,
+        86
+      ]
+    },
+    {
+      "id": 2,
+      "family": "weakly_correlated",
+      "n": 11,
+      "capacity": 172,
+      "weights": [
+        31,
+        12,
+        99,
+        21,
+        33,
+        18,
+        3,
+        5,
+        31,
+        41,
+        51
+      ],
+      "values": [
+        8,
+        14,
+        104,
+        1,
+        12,
+        21,
+        29,
+        5,
+        13,
+        39,
+        55
+      ]
+    },
+    {
+      "id": 3,
+      "family": "strongly_correlated",
+      "n": 12,
+      "capacity": 350,
+      "weights": [
+        58,
+        29,
+        42,
+        97,
+        80,
+        54,
+        95,
+        20,
+        49,
+        90,
+        34,
+        53
+      ],
+      "values": [
+        83,
+        54,
+        67,
+        122,
+        105,
+        79,
+        120,
+        45,
+        74,
+        115,
+        59,
+        78
+      ]
+    },
+    {
+      "id": 4,
+      "family": "weakly_correlated",
+      "n": 12,
+      "capacity": 371,
+      "weights": [
+        91,
+        44,
+        79,
+        31,
+        64,
+        62,
+        60,
+        87,
+        43,
+        65,
+        16,
+        100
+      ],
+      "values": [
+        117,
+        37,
+        76,
+        23,
+        60,
+        33,
+        35,
+        112,
+        69,
+        93,
+        22,
+        103
+      ]
+    },
+    {
+      "id": 5,
+      "family": "strongly_correlated",
+      "n": 13,
+      "capacity": 336,
+      "weights": [
+        69,
+        45,
+        1,
+        31,
+        67,
+        49,
+        18,
+        79,
+        65,
+        31,
+        57,
+        63,
+        97
+      ],
+      "values": [
+        94,
+        70,
+        26,
+        56,
+        92,
+        74,
+        43,
+        104,
+        90,
+        56,
+        82,
+        88,
+        122
+      ]
+    },
+    {
+      "id": 6,
+      "family": "weakly_correlated",
+      "n": 14,
+      "capacity": 304,
+      "weights": [
+        76,
+        10,
+        14,
+        21,
+        78,
+        42,
+        36,
+        100,
+        34,
+        40,
+        84,
+        11,
+        8,
+        55
+      ],
+      "values": [
+        50,
+        8,
+        1,
+        28,
+        78,
+        25,
+        55,
+        114,
+        8,
+        66,
+        80,
+        30,
+        1,
+        37
+      ]
+    }
+  ]
+}

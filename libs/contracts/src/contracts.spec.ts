@@ -40,6 +40,14 @@ describe('RunRequest', () => {
     expect(r.algorithm_config.sa).toEqual({ repeats: 5, steps_factor: 2 });
   });
 
+  it('fills and checks the correlation block', () => {
+    const r = runRequestSchema.parse({ instances: { correlation: { families: ['uncorrelated'] } } });
+    expect(r.instances.correlation).toEqual({ families: ['uncorrelated'], weak_noise_ratio: 0.1, strong_offset_ratio: 0.1 });
+    for (const correlation of [{ families: [] }, { families: ['uncorrelated', 'uncorrelated'] }, { families: ['anti'] }, { weak_noise_ratio: -0.1 }, { strong_offset_ratio: 1.5 }, { nope: 1 }]) {
+      expect(runRequestSchema.safeParse({ instances: { correlation } }).success).toBe(false);
+    }
+  });
+
   it.each([
     ['count > 100', { instances: { count: 101 } }],
     ['max_items > 200', { instances: { max_items: 201 } }],
