@@ -1,6 +1,6 @@
 import type { Logger } from '@aws-lambda-powertools/logger';
 import type { OrchestratorEnv } from '@ks/config';
-import { isTerminalStatus, s3Keys, type EnvProgress, type Environment, type Run, type Vm, type WorkerJob } from '@ks/contracts';
+import { isTerminalStatus, s3Keys, type EnvProgress, type Environment, type Run, type RunRequest, type Vm, type WorkerJob } from '@ks/contracts';
 import { nowIso, type Stores } from '@ks/persistence';
 import { instancesKeyOf } from '../../instances/src/instance-step';
 import type { WorkerLauncher } from './launchers';
@@ -57,6 +57,16 @@ export async function prepare(d: Deps, runId: string): Promise<{ runId: string; 
   return { runId, envs: run.request.environments };
 }
 
+/**
+ * The request a worker gets: without `use_case` (ADR 0026). Neither the worker nor the benchmarks use it, and a worker
+ * image parses the job with the strict request schema of its own build, so an image older than the field would reject it.
+ */
+export function workerRequest(request: RunRequest): RunRequest {
+  const copy = { ...request };
+  delete copy.use_case;
+  return copy;
+}
+
 /** State `StartWorker`: job.json with the task token, env `booting`, then a VM or a container (PLAN §6). */
 export async function startWorker(d: Deps, runId: string, env: Environment, taskToken: string | null, market: Vm['market'] = 'spot'): Promise<Vm | null> {
   const run = await d.repo.get(runId);
@@ -64,7 +74,7 @@ export async function startWorker(d: Deps, runId: string, env: Environment, task
   const job: WorkerJob = {
     runId,
     env,
-    request: run.request,
+    request: workerRequest(run.request),
     instancesKey: instancesKeyOf(run.request),
     processes: d.config.WORKER_PROCESSES ?? null,
     taskToken,

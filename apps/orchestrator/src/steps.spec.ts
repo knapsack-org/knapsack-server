@@ -1,5 +1,5 @@
-import { runRequestSchema, type Run } from '@ks/contracts';
-import { cancel, fail, NotCancellableError, startNext, type Deps } from './steps';
+import { runRequestSchema, USE_CASES, type Run } from '@ks/contracts';
+import { cancel, fail, NotCancellableError, startNext, workerRequest, type Deps } from './steps';
 
 const run = (status: Run['status']): Run => ({
   runId: '01JDZ8K6Q4N2M3P5R7S9T1V3W5',
@@ -38,6 +38,14 @@ function deps(current: Run, overrides: Partial<Deps['repo']> = {}) {
 }
 
 describe('orchestrator steps', () => {
+  it('leaves use_case out of the worker job, and nothing else (ADR 0026)', () => {
+    const request = runRequestSchema.parse({ use_case: 'portfolio', instances: USE_CASES.portfolio.preset });
+    const { use_case, ...rest } = request;
+    expect(use_case).toBe('portfolio');
+    expect(workerRequest(request)).toEqual(rest);
+    expect(request.use_case).toBe('portfolio'); // the stored request keeps it
+  });
+
   it('fail stops workers, records the error, releases the lock and starts the next run', async () => {
     const t = deps(run('running'));
     await fail(t.d, 'x', { code: 'WorkerFailed', message: 'boom' });
