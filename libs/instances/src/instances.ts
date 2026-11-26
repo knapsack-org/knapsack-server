@@ -1,25 +1,29 @@
 import { createHash } from 'node:crypto';
-import { FAMILIES, INSTANCES_FORMAT, type Instance, type InstanceConfig, type InstanceSet } from '@ks/contracts';
+import { DEFAULT_CORRELATION, INSTANCES_FORMAT, type Instance, type InstanceConfig, type InstanceSet } from '@ks/contracts';
 import { mround, randi, seedState, type Rng } from './rng';
 
 /**
- * Same generator as instances.py / kb_generate_instances.m (classic Pisinger families):
- * uncorrelated v ~ U(1, R); weakly_correlated v = max(w + U(-R/10, R/10), 1); strongly_correlated v = w + R/10.
+ * Same generator as instances.py / kb_generate_instances.m (classic Pisinger families), rotated in the order of
+ * `correlation.families` (default DEFAULT_CORRELATION: the three families, ratios 0.1):
+ * uncorrelated v ~ U(1, R); weakly_correlated v = max(w + U(-a, a), 1), a = floor(weak_noise_ratio * R);
+ * strongly_correlated v = w + floor(strong_offset_ratio * R).
  * Weights w ~ U(1, R); capacity = floor(capacity_ratio * sum(w)); n grows linearly from min_items to max_items.
  */
 export function generateInstances(config: InstanceConfig): Instance[] {
   const { count, seed, min_items, max_items, max_coefficient: R, capacity_ratio } = config;
+  const { families, weak_noise_ratio, strong_offset_ratio } = config.correlation ?? DEFAULT_CORRELATION;
   const rng: Rng = { state: seedState(seed) };
-  const tenth = Math.floor(R / 10);
+  const weak = Math.floor(weak_noise_ratio * R);
+  const strong = Math.floor(strong_offset_ratio * R);
   const out: Instance[] = [];
   for (let k = 1; k <= count; k++) {
     const n = count > 1 ? mround(min_items + ((max_items - min_items) * (k - 1)) / (count - 1)) : min_items;
-    const family = FAMILIES[(k - 1) % FAMILIES.length];
+    const family = families[(k - 1) % families.length];
     const weights = randi(rng, 1, R, n);
     let values: number[];
     if (family === 'uncorrelated') values = randi(rng, 1, R, n);
-    else if (family === 'weakly_correlated') values = randi(rng, -tenth, tenth, n).map((noise, i) => Math.max(weights[i] + noise, 1));
-    else values = weights.map((w) => w + tenth);
+    else if (family === 'weakly_correlated') values = randi(rng, -weak, weak, n).map((noise, i) => Math.max(weights[i] + noise, 1));
+    else values = weights.map((w) => w + strong);
     const capacity = Math.floor(capacity_ratio * weights.reduce((a, b) => a + b, 0));
     out.push({ id: k, family, n, capacity, weights, values });
   }

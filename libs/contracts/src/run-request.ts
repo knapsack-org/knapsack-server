@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   algorithmIdSchema,
+  correlationSchema,
   DEFAULT_INSTANCE_CONFIG,
   DEFAULT_SEED,
   ENVIRONMENTS,
@@ -20,6 +21,13 @@ export const requestInstancesSchema = z
     max_items: itemCount.default(D.max_items),
     max_coefficient: z.number().int().min(1).max(LIMITS.maxCoefficient).default(D.max_coefficient),
     capacity_ratio: z.number().gt(0).lt(1).default(D.capacity_ratio),
+    correlation: z
+      .strictObject({
+        families: correlationSchema.shape.families.default([...D.correlation.families]),
+        weak_noise_ratio: correlationSchema.shape.weak_noise_ratio.default(D.correlation.weak_noise_ratio),
+        strong_offset_ratio: correlationSchema.shape.strong_offset_ratio.default(D.correlation.strong_offset_ratio),
+      })
+      .prefault({}),
   })
   .refine((c) => c.min_items <= c.max_items, { message: 'min_items must not exceed max_items', path: ['min_items'] });
 
