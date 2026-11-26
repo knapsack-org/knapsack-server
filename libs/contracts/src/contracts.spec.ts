@@ -17,6 +17,9 @@ import {
   runSchema,
   runV4Schema,
   s3Keys,
+  USE_CASE_IDS,
+  USE_CASES,
+  useCaseIssues,
   workerJobSchema,
 } from '.';
 
@@ -48,8 +51,43 @@ describe('RunRequest', () => {
     }
   });
 
+  it('keeps no use case when none is sent', () => {
+    expect(runRequestSchema.parse({}).use_case).toBeUndefined();
+  });
+
+  it.each(USE_CASE_IDS)('accepts the preset of use case %s', (id) => {
+    const r = runRequestSchema.parse({ use_case: id, instances: USE_CASES[id].preset });
+    expect(r.use_case).toBe(id);
+    expect(r.instances).toEqual(USE_CASES[id].preset);
+  });
+
+  it.each([
+    ['count out of range', { count: 60 }, ['instances', 'count']],
+    ['max_items out of range', { max_items: 130 }, ['instances', 'max_items']],
+    ['fixed coefficient changed', { max_coefficient: 900 }, ['instances', 'max_coefficient']],
+    ['fixed families changed', { correlation: { ...USE_CASES.cargo_loading.preset.correlation, families: ['weakly_correlated'] } }, ['instances', 'correlation', 'families']],
+    ['bounded ratio out of range', { correlation: { ...USE_CASES.cargo_loading.preset.correlation, strong_offset_ratio: 0.5 } }, ['instances', 'correlation', 'strong_offset_ratio']],
+  ])('rejects cargo_loading with %s, at the field', (_name, change, path) => {
+    const r = runRequestSchema.safeParse({ use_case: 'cargo_loading', instances: { ...USE_CASES.cargo_loading.preset, ...change } });
+    expect(r.success).toBe(false);
+    expect(r.error?.issues.map((i) => i.path)).toEqual([path]);
+  });
+
+  it('keeps the use case in a stored manifest', () => {
+    const request = runRequestSchema.parse({ use_case: 'portfolio', instances: USE_CASES.portfolio.preset });
+    const manifest = { run_id: RUN_ID, created: NOW, request, files: { python: 'python.json.gz' }, instances: 'instances.json.gz', status: 'succeeded' };
+    expect(manifestSchema.parse(manifest).request.use_case).toBe('portfolio');
+  });
+
+  it('checks the use case against the filled defaults', () => {
+    // The defaults (count 100, 10 to 48 items, three families) break every use case.
+    expect(useCaseIssues('cargo_loading', DEFAULT_INSTANCE_CONFIG).length).toBeGreaterThan(0);
+    expect(runRequestSchema.safeParse({ use_case: 'cargo_loading' }).success).toBe(false);
+  });
+
   it.each([
     ['count > 100', { instances: { count: 101 } }],
+    ['unknown use case', { use_case: 'space_mission' }],
     ['max_items > 200', { instances: { max_items: 201 } }],
     ['min_items > max_items', { instances: { min_items: 30, max_items: 20 } }],
     ['repeats > 5', { algorithm_config: { sa: { repeats: 6 } } }],

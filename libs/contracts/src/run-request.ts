@@ -9,6 +9,7 @@ import {
   LIMITS,
   unique,
 } from './common';
+import { useCaseIdSchema, useCaseIssues } from './use-cases';
 
 const D = DEFAULT_INSTANCE_CONFIG;
 const itemCount = z.number().int().min(1).max(LIMITS.maxItems);
@@ -40,17 +41,23 @@ export const requestAlgorithmConfigSchema = z.looseObject({
  * Body of `POST /api/v1/runs`, the worker job's `request` and the CLI's `--request` file (ADR 0014).
  * `algorithms` absent = every catalog algorithm; the reference `dp` is always added by the consumer.
  */
-export const runRequestSchema = z.strictObject({
-  environments: z
-    .array(environmentSchema)
-    .min(1)
-    .refine(unique, 'environments must be unique')
-    .default([...ENVIRONMENTS]),
-  seed: z.number().int().min(0).max(2_147_483_646).default(DEFAULT_SEED),
-  instances: requestInstancesSchema.prefault({}),
-  algorithms: z.array(algorithmIdSchema).min(1).refine(unique, 'algorithms must be unique').optional(),
-  algorithm_config: z.record(algorithmIdSchema, requestAlgorithmConfigSchema).default({}),
-});
+export const runRequestSchema = z
+  .strictObject({
+    /** Optional (ADR 0026): absent = no use case. The instance settings must follow its rules; they are never clamped. */
+    use_case: useCaseIdSchema.optional(),
+    environments: z
+      .array(environmentSchema)
+      .min(1)
+      .refine(unique, 'environments must be unique')
+      .default([...ENVIRONMENTS]),
+    seed: z.number().int().min(0).max(2_147_483_646).default(DEFAULT_SEED),
+    instances: requestInstancesSchema.prefault({}),
+    algorithms: z.array(algorithmIdSchema).min(1).refine(unique, 'algorithms must be unique').optional(),
+    algorithm_config: z.record(algorithmIdSchema, requestAlgorithmConfigSchema).default({}),
+  })
+  .superRefine((r, ctx) => {
+    if (r.use_case) for (const issue of useCaseIssues(r.use_case, r.instances)) ctx.addIssue({ code: 'custom', ...issue });
+  });
 /** What clients send. */
 export type RunRequestInput = z.input<typeof runRequestSchema>;
 /** After parsing: defaults filled in. Stored in `Run.request`. */
