@@ -4,7 +4,7 @@ import { FAMILIES } from './common';
 type Family = (typeof FAMILIES)[number];
 
 /** Run use cases (ADR 0026). Labels and descriptions are Knapview's (i18n); the server only knows the rules. */
-export const USE_CASE_IDS = ['cargo_loading', 'capital_budgeting', 'cloud_packing', 'portfolio', 'ad_slots'] as const;
+export const USE_CASE_IDS = ['cargo_loading', 'cutting_stock'] as const;
 export const useCaseIdSchema = z.enum(USE_CASE_IDS);
 export type UseCaseId = z.infer<typeof useCaseIdSchema>;
 
@@ -28,32 +28,21 @@ export interface UseCase {
   };
 }
 
-// shortcut: the values are the design placeholders of 2026-11-26 (open question 15); edit them here and in Knapview's copy.
+// Units (Knapview texts and documentation/functional/parameters.md): weights and values are 1..max_coefficient integers,
+// so each story names what one unit is. Capacity is capacity_ratio times the total weight on offer.
 export const USE_CASES: Record<UseCaseId, UseCase> = {
+  // 1 weight unit = 1 kg (parcels 1–500 kg), 1 value unit = 4 €; n 40–200 at ratio 0.5 gives a truck of about 5–25 t.
   cargo_loading: {
-    rules: { count: { min: 20, max: 50 }, items: { min: 50, max: 120 }, max_coefficient: { value: 1000 }, capacity_ratio: { value: 0.5 }, strong_offset_ratio: { min: 0.05, max: 0.2 } },
-    families: ['strongly_correlated'],
-    preset: { count: 30, min_items: 60, max_items: 100, max_coefficient: 1000, capacity_ratio: 0.5, correlation: { families: ['strongly_correlated'], weak_noise_ratio: 0.1, strong_offset_ratio: 0.1 } },
-  },
-  capital_budgeting: {
-    rules: { count: { min: 10, max: 30 }, items: { min: 10, max: 30 }, max_coefficient: { min: 100, max: 500 }, capacity_ratio: { min: 0.2, max: 0.4 }, weak_noise_ratio: { min: 0.1, max: 0.3 } },
+    rules: { count: { min: 10, max: 50 }, items: { min: 40, max: 200 }, max_coefficient: { value: 500 }, capacity_ratio: { value: 0.5 }, weak_noise_ratio: { min: 0.1, max: 0.3 } },
     families: ['weakly_correlated'],
-    preset: { count: 20, min_items: 10, max_items: 30, max_coefficient: 300, capacity_ratio: 0.3, correlation: { families: ['weakly_correlated'], weak_noise_ratio: 0.2, strong_offset_ratio: 0.1 } },
+    preset: { count: 20, min_items: 40, max_items: 200, max_coefficient: 500, capacity_ratio: 0.5, correlation: { families: ['weakly_correlated'], weak_noise_ratio: 0.2, strong_offset_ratio: 0.1 } },
   },
-  cloud_packing: {
-    rules: { count: { min: 50, max: 100 }, items: { min: 100, max: 200 }, max_coefficient: { value: 100 }, capacity_ratio: { min: 0.6, max: 0.8 } },
-    families: ['uncorrelated'],
-    preset: { count: 80, min_items: 100, max_items: 200, max_coefficient: 100, capacity_ratio: 0.7, correlation: { families: ['uncorrelated'], weak_noise_ratio: 0.1, strong_offset_ratio: 0.1 } },
-  },
-  portfolio: {
-    rules: { count: { min: 30, max: 60 }, items: { min: 20, max: 60 }, max_coefficient: { value: 1000 }, capacity_ratio: { value: 0.25 } },
-    families: ['weakly_correlated', 'strongly_correlated'],
-    preset: { count: 40, min_items: 20, max_items: 60, max_coefficient: 1000, capacity_ratio: 0.25, correlation: { families: ['weakly_correlated', 'strongly_correlated'], weak_noise_ratio: 0.1, strong_offset_ratio: 0.1 } },
-  },
-  ad_slots: {
-    rules: { count: { min: 20, max: 80 }, items: { min: 80, max: 200 }, max_coefficient: { min: 50, max: 200 }, capacity_ratio: { min: 0.1, max: 0.3 } },
-    families: ['uncorrelated', 'weakly_correlated'],
-    preset: { count: 50, min_items: 80, max_items: 160, max_coefficient: 120, capacity_ratio: 0.2, correlation: { families: ['uncorrelated', 'weakly_correlated'], weak_noise_ratio: 0.1, strong_offset_ratio: 0.1 } },
+  // 1 weight unit = 1 cm (pieces up to 2 m), 1 value unit = 2 €; price = length + a fixed cutting fee (offset);
+  // n 6–30 at ratio 0.4 gives a bar of about 2.4–12 m.
+  cutting_stock: {
+    rules: { count: { min: 20, max: 100 }, items: { min: 6, max: 30 }, max_coefficient: { value: 200 }, capacity_ratio: { value: 0.4 }, strong_offset_ratio: { min: 0.05, max: 0.25 } },
+    families: ['strongly_correlated'],
+    preset: { count: 50, min_items: 6, max_items: 30, max_coefficient: 200, capacity_ratio: 0.4, correlation: { families: ['strongly_correlated'], weak_noise_ratio: 0.1, strong_offset_ratio: 0.1 } },
   },
 };
 

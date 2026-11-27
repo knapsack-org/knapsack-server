@@ -63,10 +63,10 @@ describe('RunRequest', () => {
 
   it.each([
     ['count out of range', { count: 60 }, ['instances', 'count']],
-    ['max_items out of range', { max_items: 130 }, ['instances', 'max_items']],
+    ['min_items out of range', { min_items: 30 }, ['instances', 'min_items']],
     ['fixed coefficient changed', { max_coefficient: 900 }, ['instances', 'max_coefficient']],
-    ['fixed families changed', { correlation: { ...USE_CASES.cargo_loading.preset.correlation, families: ['weakly_correlated'] } }, ['instances', 'correlation', 'families']],
-    ['bounded ratio out of range', { correlation: { ...USE_CASES.cargo_loading.preset.correlation, strong_offset_ratio: 0.5 } }, ['instances', 'correlation', 'strong_offset_ratio']],
+    ['fixed families changed', { correlation: { ...USE_CASES.cargo_loading.preset.correlation, families: ['strongly_correlated'] } }, ['instances', 'correlation', 'families']],
+    ['bounded ratio out of range', { correlation: { ...USE_CASES.cargo_loading.preset.correlation, weak_noise_ratio: 0.5 } }, ['instances', 'correlation', 'weak_noise_ratio']],
   ])('rejects cargo_loading with %s, at the field', (_name, change, path) => {
     const r = runRequestSchema.safeParse({ use_case: 'cargo_loading', instances: { ...USE_CASES.cargo_loading.preset, ...change } });
     expect(r.success).toBe(false);
@@ -74,9 +74,9 @@ describe('RunRequest', () => {
   });
 
   it('keeps the use case in a stored manifest', () => {
-    const request = runRequestSchema.parse({ use_case: 'portfolio', instances: USE_CASES.portfolio.preset });
+    const request = runRequestSchema.parse({ use_case: 'cutting_stock', instances: USE_CASES.cutting_stock.preset });
     const manifest = { run_id: RUN_ID, created: NOW, request, files: { python: 'python.json.gz' }, instances: 'instances.json.gz', status: 'succeeded' };
-    expect(manifestSchema.parse(manifest).request.use_case).toBe('portfolio');
+    expect(manifestSchema.parse(manifest).request.use_case).toBe('cutting_stock');
   });
 
   it('checks the use case against the filled defaults', () => {
