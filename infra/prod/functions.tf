@@ -217,7 +217,7 @@ locals {
     runs_rw     = data.aws_iam_policy_document.block_runs_rw.json
     runs_upload = data.aws_iam_policy_document.block_runs_upload.json
     runs_delete = data.aws_iam_policy_document.block_runs_delete.json
-    sfn       = data.aws_iam_policy_document.block_sfn.json
+    sfn         = data.aws_iam_policy_document.block_sfn.json
     vm_stop     = data.aws_iam_policy_document.block_vm_stop.json
     vm_start    = data.aws_iam_policy_document.block_vm_start.json
     origin      = data.aws_iam_policy_document.block_origin.json
