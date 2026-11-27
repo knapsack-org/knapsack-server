@@ -17,7 +17,14 @@ describe('Ec2Launcher', () => {
     const input = ec2.commandCalls(RunInstancesCommand)[0].args[0].input;
     expect(input.LaunchTemplate?.LaunchTemplateName).toBe('lt-p');
     expect(input.InstanceMarketOptions?.MarketType).toBe('spot');
+    expect(input.InstanceType).toBeUndefined(); // the template's type
     expect(input.TagSpecifications?.[0].Tags).toEqual(expect.arrayContaining([{ Key: 'knapsack:run', Value: 'RUN1' }, { Key: 'knapsack:job', Value: request.jobUri }]));
+  });
+
+  it('overrides the template type with the run computer (ADR 0029)', async () => {
+    ec2.on(RunInstancesCommand).resolves({ Instances: [{ InstanceId: 'i-5', InstanceType: 'c7g.4xlarge' }] });
+    expect(await launcher.launch({ ...request, instanceType: 'c7g.4xlarge' })).toEqual({ instanceId: 'i-5', type: 'c7g.4xlarge', market: 'spot' });
+    expect(ec2.commandCalls(RunInstancesCommand)[0].args[0].input.InstanceType).toBe('c7g.4xlarge');
   });
 
   it('falls back to on-demand on Spot capacity errors only', async () => {

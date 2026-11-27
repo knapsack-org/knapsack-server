@@ -1,6 +1,6 @@
 import type { Logger } from '@aws-lambda-powertools/logger';
 import type { OrchestratorEnv } from '@ks/config';
-import { isTerminalStatus, s3Keys, type EnvProgress, type Environment, type Run, type RunRequest, type Vm, type WorkerJob } from '@ks/contracts';
+import { COMPUTERS, DEFAULT_COMPUTER, isTerminalStatus, s3Keys, type EnvProgress, type Environment, type Run, type RunRequest, type Vm, type WorkerJob } from '@ks/contracts';
 import { nowIso, type Stores } from '@ks/persistence';
 import { instancesKeyOf } from '../../instances/src/instance-step';
 import type { WorkerLauncher } from './launchers';
@@ -64,11 +64,13 @@ export async function prepare(d: Deps, runId: string): Promise<{ runId: string; 
 export function workerRequest(request: RunRequest): RunRequest {
   const copy = { ...request };
   delete copy.use_case;
+  delete copy.computers;
   return copy;
 }
 
 /** State `StartWorker`: job.json with the task token, env `booting`, then a VM or a container (PLAN §6). */
-export async function startWorker(d: Deps, runId: string, env: Environment, taskToken: string | null, market: Vm['market'] = 'spot'): Promise<Vm | null> {
+/** `market` set = the retry after a Spot interruption (on-demand); unset = the market of the run's computer. */
+export async function startWorker(d: Deps, runId: string, env: Environment, taskToken: string | null, market?: Vm['market']): Promise<Vm | null> {
   const run = await d.repo.get(runId);
   if (!run || isTerminalStatus(run.status)) throw new RunCancelledError(runId);
   const job: WorkerJob = {
@@ -94,7 +96,8 @@ export async function startWorker(d: Deps, runId: string, env: Environment, task
           envs: { ...r.envs, [env]: freshEnv(r.request.instances.count) },
         },
   );
-  const vm = await d.launcher.launch({ runId, env, jobUri: `s3://${d.config.BUCKET_NAME}/${jobKey}`, market });
+  const computer = COMPUTERS[run.request.computers?.[env] ?? DEFAULT_COMPUTER];
+  const vm = await d.launcher.launch({ runId, env, jobUri: `s3://${d.config.BUCKET_NAME}/${jobKey}`, market: market ?? computer.market, instanceType: computer.type });
   if (vm) await d.repo.update(runId, (r) => (r.envs[env] ? { ...r, envs: { ...r.envs, [env]: { ...r.envs[env], vm } } } : undefined));
   return vm;
 }

@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { DescribeInstancesCommand, RunInstancesCommand, TerminateInstancesCommand, type EC2Client, type Filter } from '@aws-sdk/client-ec2';
+import { DescribeInstancesCommand, RunInstancesCommand, TerminateInstancesCommand, type _InstanceType, type EC2Client, type Filter } from '@aws-sdk/client-ec2';
 import type { Environment, Vm } from '@ks/contracts';
 
 export interface LaunchRequest {
@@ -9,6 +9,8 @@ export interface LaunchRequest {
   /** `s3://<bucket>/runs/<runId>/<env>/job.json` (PLAN §4). */
   jobUri: string;
   market: Vm['market'];
+  /** EC2 type overriding the launch template's (ADR 0029); local launchers ignore it. */
+  instanceType?: string;
 }
 
 /** Starts one worker per (run, env) and stops them (PLAN §6 ports). */
@@ -65,6 +67,7 @@ export class Ec2Launcher implements WorkerLauncher {
         MinCount: 1,
         MaxCount: 1,
         LaunchTemplate: { LaunchTemplateName: this.options.launchTemplates[request.env], Version: '$Latest' },
+        ...(request.instanceType ? { InstanceType: request.instanceType as _InstanceType } : {}),
         ...(subnet ? { SubnetId: subnet } : {}),
         ...(market === 'spot' ? { InstanceMarketOptions: { MarketType: 'spot', SpotOptions: { SpotInstanceType: 'one-time', InstanceInterruptionBehavior: 'terminate' } } } : {}),
         TagSpecifications: [
