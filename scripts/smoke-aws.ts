@@ -22,7 +22,7 @@ async function main(): Promise<number> {
       });
   const runId = ulid();
   const now = nowIso();
-  await d.repo.create({ runId, version: 1, status: 'queued', request, createdAt: now, createdBy: 'smoke-aws', phases: { queued: { start: now, end: null } }, envs: {} });
+  await d.repo.create({ runId, version: 1, status: 'queued', request, createdAt: now, createdBy: 'smoke-aws', phases: { queued: { start: now, end: null } }, envs: {} }, await d.repo.userRunId('smoke-aws'));
   const started = await startNext(d);
   console.log(`run ${runId} created; startNext → ${started ?? 'nothing (another run is active or runs are disabled)'}`);
 

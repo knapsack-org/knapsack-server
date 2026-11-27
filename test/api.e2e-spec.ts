@@ -2,6 +2,10 @@ import './support/env';
 import Ajv2020 from 'ajv/dist/2020';
 import request from 'supertest';
 import { manifestSchema, instanceSetSchema, PROBLEM_TYPES, runV4Schema, SSE_EVENTS } from '@ks/contracts';
+import { nowIso } from '@ks/persistence';
+import { RequestValidator } from '../apps/api/src/catalog';
+import { ulid } from '../apps/api/src/ulid';
+import { startNext } from '../apps/orchestrator/src/steps';
 import { createE2eApp, waitFor, type E2eApp } from './support/e2e';
 
 const API = '/api/v1';
@@ -9,6 +13,19 @@ let t: E2eApp;
 const http = () => request(t.app.getHttpServer());
 const auth = () => ({ authorization: `Bearer ${t.token}` });
 const post = (body: unknown) => http().post(`${API}/runs`).set(auth()).send(body as object);
+const active = async () => (await http().get(`${API}/runs/active`).set(auth()).expect(200)).body as { runId: string | null };
+/** A simulation of another user (every mock token is `local-user`), queued as the API does it. */
+async function queueAs(sub: string, body: unknown): Promise<string> {
+  const request = t.app.get(RequestValidator).validate(body);
+  const runId = ulid();
+  const now = nowIso();
+  await t.deps.repo.create(
+    { runId, version: 1, status: 'queued', request, createdAt: now, createdBy: sub, phases: { queued: { start: now, end: null } }, envs: {}, source: 'simulation' },
+    await t.deps.repo.userRunId(sub),
+  );
+  await startNext(t.deps);
+  return runId;
+}
 /** Read a whole SSE response as text (supertest does not buffer text/event-stream by default). */
 const text = (res: request.Response, cb: (err: Error | null, body: string) => void) => {
   let body = '';
@@ -75,6 +92,7 @@ describe('run lifecycle', () => {
     expect(run.body).toMatchObject({ status: 'succeeded', envs: { python: { state: 'done', instancesDone: 3 }, matlab: { state: 'done' } } });
     expect(Object.keys(run.body.phases)).toEqual(expect.arrayContaining(['queued', 'instances', 'boot', 'execution', 'output']));
     await http().get(`${API}/runs/${runId}`).set({ ...auth(), 'if-none-match': run.headers.etag }).expect(304);
+    expect(await active()).toEqual({ runId: null });
 
     const validate = new Ajv2020({ allowUnionTypes: true }).compile(runV4Schema);
     for (const env of ['matlab', 'python']) {
@@ -109,6 +127,7 @@ describe('run lifecycle', () => {
     await upload({ fileName: '', run: own }).expect(400);
     const up = await upload({ fileName: 'run-local-python.json', run: own }).expect(201);
     expect(up.body).toEqual({ runId: expect.any(String), status: 'succeeded' });
+    expect(await t.deps.repo.userRunId('local-user')).toBe(runId); // an upload never takes the user lock
     const listed = await http().get(`${API}/runs?limit=5`).set(auth()).expect(200);
     expect(listed.body.items[0]).toMatchObject({
       runId: up.body.runId,
@@ -123,19 +142,46 @@ describe('run lifecycle', () => {
     expect(stored.body).toEqual(own);
   });
 
-  it('queues a second run, cancels queued and running runs, then starts the next', async () => {
+  it('queues a run of another user, cancels queued and running runs, then starts the next', async () => {
     t.fake.stepMs = 300;
     const a = (await post({ environments: ['python'], instances: { count: 10 } }).expect(202)).body.runId;
-    const b = await post({ environments: ['python'], instances: { count: 2 } }).expect(202);
-    expect(b.body.status).toBe('queued');
-    await http().post(`${API}/runs/${b.body.runId}/cancel`).set(auth()).expect(202, { runId: b.body.runId, status: 'cancelled' });
-    const c = (await post({ environments: ['python'], instances: { count: 2 } }).expect(202)).body.runId;
+    const small = { environments: ['python'], instances: { count: 2 } };
+    const b = await queueAs('other-user', small);
+    expect((await t.deps.repo.get(b))!.status).toBe('queued');
+    await http().post(`${API}/runs/${b}/cancel`).set(auth()).expect(202, { runId: b, status: 'cancelled' });
+    const c = await queueAs('third-user', small);
     await waitFor(t.deps, a, (r) => r.status === 'running');
     await http().post(`${API}/runs/${a}/cancel`).set(auth()).expect(202);
     expect((await waitFor(t.deps, a)).status).toBe('cancelled');
     t.fake.stepMs = 50;
     expect((await waitFor(t.deps, c)).status).toBe('succeeded');
     expect(await t.deps.repo.activeRunId()).toBeUndefined();
+  });
+
+  it('allows one simulation per user: 409 while it is queued or running, free again once it ends', async () => {
+    t.fake.stepMs = 300;
+    const body = { environments: ['python'], instances: { count: 4 } };
+    const a = (await post(body).expect(202)).body.runId;
+    expect(await active()).toEqual({ runId: a });
+    const again = await post(body).expect(409);
+    expect(again.body.type).toBe(PROBLEM_TYPES.runInProgress);
+    // Another user is not blocked (it waits in the queue behind a).
+    const other = await queueAs('other-user', body);
+    expect((await t.deps.repo.get(other))!.status).toBe('queued');
+    await http().post(`${API}/runs/${other}/cancel`).set(auth()).expect(202);
+    await http().post(`${API}/runs/${a}/cancel`).set(auth()).expect(202);
+    expect((await waitFor(t.deps, a)).status).toBe('cancelled');
+    expect(await active()).toEqual({ runId: null });
+
+    // The lock left on a terminal run counts as free; two requests at once: one 202, one 409.
+    t.fake.stepMs = 50;
+    const both = await Promise.all([post(body), post(body)]);
+    expect(both.map((r) => r.status).sort()).toEqual([202, 409]);
+    const won = both.find((r) => r.status === 202)!.body.runId;
+    expect(both.find((r) => r.status === 409)!.body.type).toBe(PROBLEM_TYPES.runInProgress);
+    expect(await t.deps.repo.userRunId('local-user')).toBe(won);
+    expect((await waitFor(t.deps, won)).status).toBe('succeeded');
+    expect(await active()).toEqual({ runId: null });
   });
 
   it('fails a run whose worker fails and releases the lock', async () => {
@@ -150,7 +196,7 @@ describe('run lifecycle', () => {
   it('answers 409 when the queue is full and 503 when runs are disabled', async () => {
     await t.deps.repo.acquireLock('HOLDER');
     const queued: string[] = [];
-    for (let i = 0; i < 5; i++) queued.push((await post({ environments: ['python'], instances: { count: 1 } }).expect(202)).body.runId);
+    for (let i = 0; i < 5; i++) queued.push(await queueAs(`user-${i}`, { environments: ['python'], instances: { count: 1 } }));
     const full = await post({}).expect(409);
     expect(full.body.type).toBe(PROBLEM_TYPES.queueFull);
     for (const id of queued) await http().post(`${API}/runs/${id}/cancel`).set(auth()).expect(202);

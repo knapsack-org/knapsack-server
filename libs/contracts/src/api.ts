@@ -22,11 +22,17 @@ export const PROBLEM_TYPES = {
   queueFull: 'urn:knapsack:problem:queue-full',
   runsDisabled: 'urn:knapsack:problem:runs-disabled',
   notCancellable: 'urn:knapsack:problem:not-cancellable',
+  /** The user already has a queued or running simulation (one at a time); `GET /runs/active` names it. */
+  runInProgress: 'urn:knapsack:problem:run-in-progress',
 } as const;
 
 /** `POST /api/v1/runs` → 202. */
 export const createRunResponseSchema = z.strictObject({ runId: ulidSchema, status: runStatusSchema });
 export type CreateRunResponse = z.infer<typeof createRunResponseSchema>;
+
+/** `GET /api/v1/runs/active` → 200: the caller's queued or running simulation, or null. */
+export const activeRunResponseSchema = z.strictObject({ runId: ulidSchema.nullable() });
+export type ActiveRunResponse = z.infer<typeof activeRunResponseSchema>;
 
 /**
  * `POST /api/v1/runs/uploads` → 201 (ADR 0022): a self-contained run file (v4) from Knapview, stored as a succeeded
