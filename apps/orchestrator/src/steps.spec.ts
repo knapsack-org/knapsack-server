@@ -39,11 +39,11 @@ function deps(current: Run, overrides: Partial<Deps['repo']> = {}) {
 
 describe('orchestrator steps', () => {
   it('leaves use_case out of the worker job, and nothing else (ADR 0026)', () => {
-    const request = runRequestSchema.parse({ use_case: 'portfolio', instances: USE_CASES.portfolio.preset });
+    const request = runRequestSchema.parse({ use_case: 'cutting_stock', instances: USE_CASES.cutting_stock.preset });
     const { use_case, ...rest } = request;
-    expect(use_case).toBe('portfolio');
+    expect(use_case).toBe('cutting_stock');
     expect(workerRequest(request)).toEqual(rest);
-    expect(request.use_case).toBe('portfolio'); // the stored request keeps it
+    expect(request.use_case).toBe('cutting_stock'); // the stored request keeps it
   });
 
   it('fail stops workers, records the error, releases the lock and starts the next run', async () => {
