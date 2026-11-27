@@ -130,7 +130,13 @@ export async function finish(d: Deps, runId: string): Promise<void> {
 /** State `Fail` (Catch of every state): stop the workers, status `failed`, release the lock. */
 export async function fail(d: Deps, runId: string, error: { code: string; message: string }): Promise<void> {
   await d.launcher.stop(runId).catch((err: unknown) => d.log.error('could not stop workers', { runId, error: err as Error }));
-  await d.repo.update(runId, (r) => (isTerminalStatus(r.status) ? undefined : { ...r, status: 'failed', error }));
+  let failedNow = false; // set by the attempt that wrote: another writer may have ended the run first
+  const run = await d.repo.update(runId, (r) => {
+    failedNow = !isTerminalStatus(r.status);
+    return failedNow ? { ...r, status: 'failed', error } : undefined;
+  });
+  // A failed run gives its credits back (ADR 0028); a cancelled one stays charged.
+  if (failedNow && run?.credits) await d.repo.refundCredits(run.createdBy, run.credits);
   await release(d, runId);
 }
 

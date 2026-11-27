@@ -2,12 +2,13 @@ import './support/env';
 import Ajv2020 from 'ajv/dist/2020';
 import request from 'supertest';
 import { PutCommand } from '@aws-sdk/lib-dynamodb';
-import { keys, manifestSchema, instanceSetSchema, PROBLEM_TYPES, runV4Schema, s3Keys, SSE_EVENTS } from '@ks/contracts';
+import { ACCOUNT_RULES, CACHE_CONTROL, keys, manifestSchema, instanceSetSchema, PROBLEM_TYPES, runV4Schema, s3Keys, SHOWCASE_OWNER, SSE_EVENTS, weekEnd, weekOf } from '@ks/contracts';
 import { listEntry, nowIso } from '@ks/persistence';
 import { RequestValidator } from '../apps/api/src/catalog';
+import { storeRunFile } from '../apps/api/src/uploads';
 import { ulid } from '../apps/api/src/ulid';
 import { cancel, startNext } from '../apps/orchestrator/src/steps';
-import { createE2eApp, waitFor, type E2eApp } from './support/e2e';
+import { createE2eApp, mockToken, waitFor, type E2eApp } from './support/e2e';
 
 const API = '/api/v1';
 let t: E2eApp;
@@ -292,5 +293,99 @@ describe('owner and delete (ADR 0027)', () => {
     expect(await t.deps.repo.rewriteListRow(id)).toBe(true);
     expect(await t.deps.repo.listRowsWithoutOwner()).toEqual([]);
     expect((await allRuns()).map((r) => r.runId)).toContain(id);
+  });
+});
+
+describe('account types and credits (ADR 0028)', () => {
+  const as = (token: string) => ({ authorization: `Bearer ${token}` });
+  const proRun = { environments: ['python'], algorithms: ['dp', 'bnb'], instances: { count: 3 } };
+  let pro: string;
+  let viewer: string;
+  beforeAll(async () => {
+    t.fake.stepMs = 50;
+    [pro, viewer] = await Promise.all([mockToken('openid pro'), mockToken('openid viewer')]);
+  });
+  const setUsed = (sub: string, used: number) =>
+    t.deps.repo.doc.send(new PutCommand({ TableName: t.deps.repo.table, Item: { PK: keys.userLockPk(sub), SK: keys.creditsSk(weekOf(nowIso())), used } }));
+
+  it('tells each account its type, rules and credits', async () => {
+    const admin = (await http().get(`${API}/me`).set(auth()).expect(200)).body;
+    expect(admin).toMatchObject({ type: 'administrator', credits: null });
+    const me = (await http().get(`${API}/me`).set(as(pro)).expect(200)).body;
+    expect(me).toEqual({ type: 'pro', rules: ACCOUNT_RULES.pro, credits: { weekly: 500, used: 0, remaining: 500, resetsAt: weekEnd(weekOf(nowIso())) } });
+    expect((await http().get(`${API}/me`).set(as(viewer)).expect(200)).body).toEqual({ type: 'viewer', rules: null, credits: null });
+    await http().get(`${API}/me`).expect(401);
+  });
+
+  it('refuses runs and uploads to a viewer (403) and requests beyond the account rules (400)', async () => {
+    const res = await http().post(`${API}/runs`).set(as(viewer)).send(proRun).expect(403);
+    expect(res.body.type).toBe(PROBLEM_TYPES.accountNotAllowed);
+    await http().post(`${API}/runs/uploads`).set(as(viewer)).send({ fileName: 'x.json', run: {} }).expect(403);
+    const tooMuch = await http()
+      .post(`${API}/runs`)
+      .set(as(pro))
+      .send({ environments: ['matlab', 'python'], instances: { count: 60, max_items: 150 } })
+      .expect(400);
+    expect(tooMuch.body.type).toBe(PROBLEM_TYPES.configNotAllowed);
+    expect(tooMuch.body.errors.map((e: { path: string }) => e.path).sort()).toEqual(['algorithms', 'environments', 'instances.count', 'instances.max_items']);
+  });
+
+  it('charges a pro run on the week, refuses one beyond what is left, refunds a failed run', async () => {
+    const ok = (await http().post(`${API}/runs`).set(as(pro)).send(proRun).expect(202)).body.runId;
+    const run = await waitFor(t.deps, ok);
+    expect(run).toMatchObject({ status: 'succeeded', credits: { week: weekOf(run.createdAt), cost: 3 } });
+    expect(await t.deps.repo.creditsUsed('local-pro', weekOf(run.createdAt))).toBe(3);
+
+    await setUsed('local-pro', 498);
+    const broke = await http().post(`${API}/runs`).set(as(pro)).send(proRun).expect(409);
+    expect(broke.body.type).toBe(PROBLEM_TYPES.creditsExhausted);
+    expect(broke.body.detail).toContain('2 are left');
+    expect((await http().get(`${API}/me`).set(as(pro)).expect(200)).body.credits).toMatchObject({ used: 498, remaining: 2 });
+
+    await setUsed('local-pro', 100);
+    t.fake.failEnv = 'python';
+    const failed = (await http().post(`${API}/runs`).set(as(pro)).send(proRun).expect(202)).body.runId;
+    expect((await waitFor(t.deps, failed)).status).toBe('failed');
+    t.fake.failEnv = undefined;
+    expect(await t.deps.repo.creditsUsed('local-pro', weekOf(nowIso()))).toBe(100);
+  });
+
+  it('never charges an administrator', async () => {
+    const id = (await post({ environments: ['python'], instances: { count: 2 } }).expect(202)).body.runId;
+    const run = await waitFor(t.deps, id);
+    expect(run.status).toBe('succeeded');
+    expect(run.credits).toBeUndefined();
+    expect(await t.deps.repo.creditsUsed('local-user', weekOf(run.createdAt))).toBe(0);
+  });
+
+  it('serves showcase runs to guests without a token and to every user read only', async () => {
+    // A self-contained python file, as an upload would store it.
+    const id = (await post({ environments: ['python'], instances: { count: 2 } }).expect(202)).body.runId;
+    expect((await waitFor(t.deps, id)).status).toBe('succeeded');
+    const py = (await http().get(`${API}/runs/${id}/files/python.json.gz`).set(auth()).expect(200)).body;
+    const set = instanceSetSchema.parse((await http().get(`${API}/runs/${id}/files/instances.json.gz`).set(auth()).expect(200)).body);
+    const byId = new Map(set.instances.map((i) => [i.id, i]));
+    const { file: _file, ...instanceSet } = py.instance_set;
+    const own = { ...py, instance_set: instanceSet, instances: py.instances.map((i: { id: number }) => ({ ...i, weights: byId.get(i.id)!.weights, values: byId.get(i.id)!.values })) };
+    const showcase = await storeRunFile(t.deps, own, { fileName: 'run-python.json', owner: SHOWCASE_OWNER, source: 'showcase' });
+
+    const guestList = await http().get(`${API}/public/runs`).expect(200);
+    expect(guestList.headers['cache-control']).toBe(CACHE_CONTROL.publicList);
+    expect(guestList.body.items.map((e: { runId: string }) => e.runId)).toEqual([showcase]);
+    expect(guestList.body.items[0]).toMatchObject({ source: 'showcase', fileName: 'run-python.json' });
+    await http().get(`${API}/public/runs/${showcase}`).expect(200);
+    const file = await http().get(`${API}/public/runs/${showcase}/files/python.json.gz`).expect(200);
+    expect(file.headers['cache-control']).toBe(CACHE_CONTROL.publicImmutable);
+    expect(file.body).toEqual(own);
+    await http().get(`${API}/public/runs/${id}`).expect(404); // a user's run is not public
+
+    for (const token of [t.token, pro, viewer]) {
+      const list = await http().get(`${API}/runs?limit=100`).set(as(token)).expect(200);
+      expect(list.body.items.map((e: { runId: string }) => e.runId)).toContain(showcase);
+      await http().get(`${API}/runs/${showcase}/files/python.json.gz`).set(as(token)).expect(200);
+      await http().delete(`${API}/runs/${showcase}`).set(as(token)).expect(404);
+      await http().post(`${API}/runs/${showcase}/cancel`).set(as(token)).expect(404);
+    }
+    expect(await t.deps.repo.get(showcase)).toBeDefined();
   });
 });

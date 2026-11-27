@@ -17,6 +17,8 @@ export const keys = {
   /** `{runId}` = the user's latest simulation; free when that run is terminal (one run per user, never released). */
   userLockPk: (sub: string) => `USER#${sub}`,
   USER_LOCK_SK: 'ACTIVE',
+  /** `USER#<sub>` / `CREDITS#<monday>`: `{used}` credits of that week (ADR 0028), TTL after 5 weeks. */
+  creditsSk: (week: string) => `CREDITS#${week}`,
   /** Kill switch flag set by cost-guard. */
   CONFIG_PK: 'CONFIG',
   RUNS_ENABLED_SK: 'RUNS_ENABLED',

@@ -18,12 +18,15 @@ export interface E2eApp {
   close(): Promise<void>;
 }
 
-/** An access token from the mock OIDC issuer (claims of decisions D2). */
-export async function mockToken(): Promise<string> {
+/**
+ * An access token from the mock OIDC issuer (claims of decisions D2). The default user `local-user` is an
+ * administrator; scope `openid pro|premium|viewer` gives `local-pro`, `local-premium`, `local-viewer` (ADR 0028).
+ */
+export async function mockToken(scope = 'openid'): Promise<string> {
   const res = await fetch(`${process.env.OIDC_ISSUER}/token`, {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ grant_type: 'client_credentials', client_id: 'knapview-local', client_secret: 'local', scope: 'openid' }),
+    body: new URLSearchParams({ grant_type: 'client_credentials', client_id: 'knapview-local', client_secret: 'local', scope }),
   });
   if (!res.ok) throw new Error(`mock OIDC at ${process.env.OIDC_ISSUER} answered ${res.status} (start it with \`pnpm local:up\`)`);
   return ((await res.json()) as { access_token: string }).access_token;

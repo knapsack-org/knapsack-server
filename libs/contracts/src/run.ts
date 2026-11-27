@@ -47,8 +47,11 @@ export const runOutputsSchema = z.strictObject({
   files: z.partialRecord(environmentSchema, z.string().min(1)),
 });
 
-/** Where a run's results come from: a server simulation, or a run file uploaded from Knapview (ADR 0022). */
-export const RUN_SOURCES = ['simulation', 'upload'] as const;
+/**
+ * Where a run's results come from: a server simulation, a run file uploaded from Knapview (ADR 0022), or a read-only
+ * showcase run owned by `SHOWCASE_OWNER` that guests and every user see (ADR 0028).
+ */
+export const RUN_SOURCES = ['simulation', 'upload', 'showcase'] as const;
 export const runSourceSchema = z.enum(RUN_SOURCES);
 export type RunSource = z.infer<typeof runSourceSchema>;
 
@@ -69,6 +72,8 @@ export const runSchema = z.strictObject({
   source: runSourceSchema.optional(),
   /** Uploads only: the name of the file that was uploaded. */
   fileName: z.string().min(1).max(255).optional(),
+  /** Simulations charged on the weekly credits (ADR 0028): `week` = Monday `YYYY-MM-DD`; absent = not charged (administrator). */
+  credits: z.strictObject({ week: z.iso.date(), cost: z.number().int().min(1) }).optional(),
 });
 export type Run = z.infer<typeof runSchema>;
 

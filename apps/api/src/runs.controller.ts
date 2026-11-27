@@ -4,6 +4,7 @@ import {
   ConflictException,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   HttpCode,
   Inject,
@@ -18,12 +19,18 @@ import {
 } from '@nestjs/common';
 import type { ApiEnv } from '@ks/config';
 import {
+  ACCOUNT_RULES,
+  accountIssues,
+  accountLevel,
+  runCost,
+  SHOWCASE_OWNER,
+  weekEnd,
+  weekOf,
   CACHE_CONTROL,
   INSTANCES_FILE_NAME,
   isTerminalStatus,
   LIMITS,
   PROBLEM_TYPES,
-  PROJECTS,
   runListQuerySchema,
   s3Keys,
   ulidSchema,
@@ -31,18 +38,19 @@ import {
   type ActiveRunResponse,
   type AlgorithmCatalog,
   type CreateRunResponse,
+  type MeResponse,
   type PublicRun,
   type Run,
   type RunList,
-  type RunRequest,
 } from '@ks/contracts';
-import { checkUploadedRunFile, gzipJson, OutputValidationError } from '@ks/output';
-import { InvalidCursorError, nowIso, RunChangedError, RunStatusReader, toPublicRun, UserRunConflictError } from '@ks/persistence';
+import { checkUploadedRunFile, OutputValidationError } from '@ks/output';
+import { CreditsExhaustedError, InvalidCursorError, nowIso, RunChangedError, RunStatusReader, toPublicRun, UserRunConflictError } from '@ks/persistence';
 import type { Response } from 'express';
 import { cancel, NotCancellableError, startNext, type Deps } from '../../orchestrator/src/steps';
 import { JwtGuard, type AuthedRequest } from './auth';
 import { jsonBody, RequestValidator } from './catalog';
 import { API_CONFIG, CATALOG, DEPS } from './tokens';
+import { storeRunFile } from './uploads';
 import { ulid } from './ulid';
 
 const runInProgress = () =>
@@ -50,6 +58,25 @@ const runInProgress = () =>
 
 /** Downloadable names under `runs/<id>/` (manifest names, PLAN §4). */
 const FILE_NAME = /^(matlab\.json\.gz|python\.json\.gz|instances\.json\.gz|manifest\.json)$/;
+
+const notAllowed = (message: string) => new ForbiddenException({ type: PROBLEM_TYPES.accountNotAllowed, message });
+
+/** Result files as stored: gzip bodies with `Content-Encoding: gzip` (PLAN §4). */
+async function sendFile(deps: Deps, id: string, name: string, res: Response, cacheControl: string): Promise<void> {
+  const body = FILE_NAME.test(name) ? await deps.store.getBytes(s3Keys.runObject(id, name)) : undefined;
+  if (!body) throw new NotFoundException(`File ${name} not found.`);
+  res.setHeader('Content-Type', 'application/json').setHeader('Cache-Control', cacheControl);
+  if (name.endsWith('.gz')) res.setHeader('Content-Encoding', 'gzip');
+  res.setHeader('Content-Disposition', `attachment; filename="${name === INSTANCES_FILE_NAME ? `${id}-instances.json` : name.replace(/\.gz$/, '')}"`);
+  res.end(body);
+}
+
+/** A showcase run (ADR 0028), or 404. */
+async function loadShowcase(deps: Deps, id: string): Promise<Run> {
+  const run = ulidSchema.safeParse(id).success ? await deps.repo.get(id) : undefined;
+  if (!run || run.createdBy !== SHOWCASE_OWNER) throw new NotFoundException(`Run ${id} not found.`);
+  return run;
+}
 
 @Controller('algorithms')
 @UseGuards(JwtGuard)
@@ -76,10 +103,14 @@ export class RunsController {
     this.reader = new RunStatusReader(deps.repo);
   }
 
-  /** The caller's run; another user's run is 404 like an unknown id, so ids do not leak (ADR 0027). */
-  private async load(id: string, req: AuthedRequest): Promise<Run> {
+  /**
+   * The caller's run, or for reading also a showcase run (ADR 0028); another user's run is 404 like an unknown id,
+   * so ids do not leak (ADR 0027). Cancel and delete pass `own`: a showcase run is nobody's to change.
+   */
+  private async load(id: string, req: AuthedRequest, own = false): Promise<Run> {
     const run = ulidSchema.safeParse(id).success ? await this.deps.repo.get(id) : undefined;
-    if (!run || run.createdBy !== req.user!.sub) throw new NotFoundException(`Run ${id} not found.`);
+    const readable = run && (run.createdBy === req.user!.sub || (!own && run.createdBy === SHOWCASE_OWNER));
+    if (!run || !readable) throw new NotFoundException(`Run ${id} not found.`);
     return run;
   }
 
@@ -91,8 +122,9 @@ export class RunsController {
   }
 
   /**
-   * 202 queued (then started when the lock is free); 503 runs disabled; 400 invalid; 409 queue full, or 409 run in
-   * progress when the caller already has a queued or running simulation (one per user).
+   * 202 queued (then started when the lock is free); 503 runs disabled; 400 invalid; 403 a viewer (no account type);
+   * 400 config-not-allowed beyond the account type's rules; 409 queue full, 409 run in progress when the caller
+   * already has a queued or running simulation (one per user), 409 credits-exhausted (ADR 0028).
    */
   @Post()
   @HttpCode(202)
@@ -102,6 +134,11 @@ export class RunsController {
       throw new ServiceUnavailableException({ type: PROBLEM_TYPES.runsDisabled, message: 'Server runs are disabled.' });
     }
     const request = this.validator.validate(body);
+    const level = accountLevel(req.user!.groups);
+    if (level === 'viewer') throw notAllowed('Your account cannot run simulations: ask for a pro or premium account.');
+    const rules = ACCOUNT_RULES[level];
+    const errors = accountIssues(rules, request);
+    if (errors.length) throw new BadRequestException({ type: PROBLEM_TYPES.configNotAllowed, message: 'The run asks more than your account allows.', errors });
     const sub = req.user!.sub;
     const previous = await repo.userRunId(sub);
     const held = previous ? await repo.get(previous) : undefined;
@@ -111,11 +148,24 @@ export class RunsController {
     }
     const now = nowIso();
     const runId = ulid();
+    const weekly = rules.weeklyCredits ?? undefined;
+    const credits = weekly === undefined ? undefined : { week: weekOf(now), cost: runCost(request) };
     try {
-      await repo.create({ runId, version: 1, status: 'queued', request, createdAt: now, createdBy: sub, phases: { queued: { start: now, end: null } }, envs: {}, source: 'simulation' }, previous);
+      await repo.create(
+        { runId, version: 1, status: 'queued', request, createdAt: now, createdBy: sub, phases: { queued: { start: now, end: null } }, envs: {}, source: 'simulation', ...(credits && { credits }) },
+        previous,
+        weekly,
+      );
     } catch (err) {
       // Another request of the same user took the lock between the read and the write (double click, two tabs).
       if (err instanceof UserRunConflictError) throw runInProgress();
+      if (err instanceof CreditsExhaustedError && credits) {
+        const left = Math.max(0, weekly! - (await repo.creditsUsed(sub, credits.week)));
+        throw new ConflictException({
+          type: PROBLEM_TYPES.creditsExhausted,
+          message: `This run costs ${credits.cost} credits; ${left} are left this week (renewed ${weekEnd(credits.week)}).`,
+        });
+      }
       throw err;
     }
     await startNext(this.deps);
@@ -129,6 +179,7 @@ export class RunsController {
   @Post('uploads')
   @HttpCode(201)
   async upload(@Body() body: unknown, @Req() req: AuthedRequest): Promise<CreateRunResponse> {
+    if (accountLevel(req.user!.groups) === 'viewer') throw notAllowed('Your account cannot upload run files: ask for a pro or premium account.');
     const parsed = uploadRunBodySchema.safeParse(jsonBody(body));
     if (!parsed.success) throw parsed.error;
     const { fileName, run: file } = parsed.data;
@@ -138,30 +189,7 @@ export class RunsController {
       if (err instanceof OutputValidationError) throw new BadRequestException({ type: PROBLEM_TYPES.invalidRequest, message: err.message });
       throw err;
     }
-    const env = file.project === PROJECTS.matlab ? 'matlab' : 'python';
-    const { seed, ...instances } = file.instance_config as { seed: number } & RunRequest['instances'];
-    // What the file ran, as a request (never re-validated: the server limits apply to new runs, not to uploads).
-    const request: RunRequest = {
-      environments: [env],
-      seed,
-      instances,
-      algorithms: (file.algorithms as { id: string }[]).map((a) => a.id),
-      algorithm_config: {},
-    };
-    const runId = ulid();
-    await this.deps.store.putGzip(s3Keys.runObject(runId, `${env}.json.gz`), gzipJson(file));
-    await this.deps.repo.create({
-      runId,
-      version: 1,
-      status: 'succeeded',
-      request,
-      createdAt: nowIso(),
-      createdBy: req.user!.sub,
-      phases: {},
-      envs: {},
-      source: 'upload',
-      fileName,
-    });
+    const runId = await storeRunFile(this.deps, file, { fileName, owner: req.user!.sub, source: 'upload' });
     return { runId, status: 'succeeded' };
   }
 
@@ -215,7 +243,7 @@ export class RunsController {
   @Post(':id/cancel')
   @HttpCode(202)
   async cancel(@Param('id') id: string, @Req() req: AuthedRequest): Promise<{ runId: string; status: Run['status'] }> {
-    await this.load(id, req);
+    await this.load(id, req, true);
     try {
       const run = await cancel(this.deps, id);
       return { runId: id, status: run?.status ?? 'cancelled' };
@@ -232,7 +260,7 @@ export class RunsController {
   @Delete(':id')
   @HttpCode(204)
   async remove(@Param('id') id: string, @Req() req: AuthedRequest): Promise<void> {
-    const run = await this.load(id, req);
+    const run = await this.load(id, req, true);
     const refuse = (message: string) => new ConflictException({ type: PROBLEM_TYPES.runNotDeletable, message });
     if (!isTerminalStatus(run.status)) throw refuse('Only a finished run can be deleted: cancel it first.');
     try {
@@ -244,15 +272,61 @@ export class RunsController {
     await this.deps.store.deletePrefix(s3Keys.runPrefix(id));
   }
 
-  /** Result files as stored: gzip bodies with `Content-Encoding: gzip` (PLAN §4). */
+  /** Result files as stored (PLAN §4); showcase runs too (ADR 0028). */
   @Get(':id/files/:name')
   async file(@Param('id') id: string, @Param('name') name: string, @Req() req: AuthedRequest, @Res() res: Response): Promise<void> {
     await this.load(id, req);
-    const body = FILE_NAME.test(name) ? await this.deps.store.getBytes(s3Keys.runObject(id, name)) : undefined;
-    if (!body) throw new NotFoundException(`File ${name} not found.`);
-    res.setHeader('Content-Type', 'application/json').setHeader('Cache-Control', CACHE_CONTROL.privateNoStore);
-    if (name.endsWith('.gz')) res.setHeader('Content-Encoding', 'gzip');
-    res.setHeader('Content-Disposition', `attachment; filename="${name === INSTANCES_FILE_NAME ? `${id}-instances.json` : name.replace(/\.gz$/, '')}"`);
-    res.end(body);
+    await sendFile(this.deps, id, name, res, CACHE_CONTROL.privateNoStore);
+  }
+}
+
+/** `GET /me` (ADR 0028): the caller's account type, its rules and this week's credits. */
+@Controller('me')
+@UseGuards(JwtGuard)
+export class MeController {
+  constructor(@Inject(DEPS) private readonly deps: Deps) {}
+
+  @Get()
+  async me(@Req() req: AuthedRequest, @Res({ passthrough: true }) res: Response): Promise<MeResponse> {
+    res.setHeader('Cache-Control', CACHE_CONTROL.privateNoStore);
+    const type = accountLevel(req.user!.groups);
+    if (type === 'viewer') return { type, rules: null, credits: null };
+    const rules = ACCOUNT_RULES[type];
+    if (rules.weeklyCredits === null) return { type, rules, credits: null };
+    const week = weekOf(nowIso());
+    const used = await this.deps.repo.creditsUsed(req.user!.sub, week);
+    return { type, rules, credits: { weekly: rules.weeklyCredits, used, remaining: Math.max(0, rules.weeklyCredits - used), resetsAt: weekEnd(week) } };
+  }
+}
+
+/** Showcase runs for guests (ADR 0028): read only, no token, cacheable by CloudFront. */
+@Controller('public/runs')
+export class PublicRunsController {
+  constructor(@Inject(DEPS) private readonly deps: Deps) {}
+
+  @Get()
+  async list(@Query() query: Record<string, string>, @Res({ passthrough: true }) res: Response): Promise<RunList> {
+    const parsed = runListQuerySchema.safeParse(query);
+    if (!parsed.success) throw parsed.error;
+    res.setHeader('Cache-Control', CACHE_CONTROL.publicList);
+    try {
+      return await this.deps.repo.list(SHOWCASE_OWNER, parsed.data.limit, parsed.data.cursor);
+    } catch (err) {
+      if (err instanceof InvalidCursorError) throw new BadRequestException('The cursor is not valid.');
+      throw err;
+    }
+  }
+
+  @Get(':id')
+  async get(@Param('id') id: string, @Res({ passthrough: true }) res: Response): Promise<PublicRun> {
+    const run = await loadShowcase(this.deps, id);
+    res.setHeader('Cache-Control', CACHE_CONTROL.publicImmutable);
+    return toPublicRun(run);
+  }
+
+  @Get(':id/files/:name')
+  async file(@Param('id') id: string, @Param('name') name: string, @Res() res: Response): Promise<void> {
+    await loadShowcase(this.deps, id);
+    await sendFile(this.deps, id, name, res, CACHE_CONTROL.publicImmutable);
   }
 }
