@@ -29,6 +29,16 @@ resource "aws_cognito_user_pool" "main" {
   }
 }
 
+# Account types (ADR 0028): the API reads them from `cognito:groups` in the access token; a lower precedence wins.
+# Members are added with `aws cognito-idp admin-add-user-to-group` (emails stay out of the repo).
+resource "aws_cognito_user_group" "account" {
+  for_each     = { administrator = 1, premium = 2, pro = 3 }
+  name         = each.key
+  precedence   = each.value
+  user_pool_id = aws_cognito_user_pool.main.id
+  description  = "Knapview ${each.key} account (ADR 0028)"
+}
+
 resource "aws_cognito_user_pool_domain" "main" {
   domain       = var.cognito_domain_prefix
   user_pool_id = aws_cognito_user_pool.main.id

@@ -35,7 +35,7 @@ function deps(runs: Run[], overrides: Partial<StreamDeps> = {}): { deps: StreamD
       runs: { get: async () => runs[Math.min(i++, runs.length - 1)] },
       verify: async (t) => {
         if (t !== 'good') throw new Error('bad');
-        return { sub: 'local-user' };
+        return { sub: 'local-user', groups: [] };
       },
       checkOrigin: async () => true,
       withMetadata: (s, m) => ((out.status = m.statusCode), (out.headers = m.headers), s),

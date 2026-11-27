@@ -1,6 +1,6 @@
 import { ConditionalCheckFailedException, TransactionCanceledException } from '@aws-sdk/client-dynamodb';
-import { DeleteCommand, GetCommand, PutCommand, QueryCommand, TransactWriteCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
-import { keys, PHASES, type Run, type RunList, type RunListEntry } from '@ks/contracts';
+import { DeleteCommand, GetCommand, PutCommand, QueryCommand, TransactWriteCommand, UpdateCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import { keys, PHASES, SHOWCASE_OWNER, TTL_ATTRIBUTE, type Run, type RunList, type RunListEntry } from '@ks/contracts';
 
 const isConflict = (err: unknown) => err instanceof ConditionalCheckFailedException || err instanceof TransactionCanceledException;
 
@@ -57,6 +57,17 @@ export class RunChangedError extends Error {
   }
 }
 
+/** `create` refused: the run costs more credits than are left this week (ADR 0028). */
+export class CreditsExhaustedError extends Error {
+  constructor() {
+    super('not enough credits left this week');
+    this.name = 'CreditsExhaustedError';
+  }
+}
+
+/** Credit rows expire 5 weeks after their Monday (TTL in seconds). */
+const creditsExpiry = (week: string) => Math.floor(Date.parse(`${week}T00:00:00Z`) / 1000) + 35 * 86_400;
+
 export class InvalidCursorError extends Error {
   constructor() {
     super('invalid cursor');
@@ -78,14 +89,31 @@ export class RunRepository {
   /**
    * META + list row; a queued run also gets a queue row and takes the user lock, on condition that the lock still
    * holds `previousUserRun` (read by the caller, undefined = no lock). Fails if the run exists; a moved lock throws
-   * `UserRunConflictError`. Uploads (succeeded) never touch the lock.
+   * `UserRunConflictError`. Uploads (succeeded) never touch the lock. With `run.credits`, the same transaction adds the
+   * cost to the user's week on condition that at most `weeklyCredits` are used after it (`CreditsExhaustedError`).
    */
-  async create(run: Run, previousUserRun?: string): Promise<void> {
+  async create(run: Run, previousUserRun?: string, weeklyCredits?: number): Promise<void> {
     const queued = run.status === 'queued';
+    const charge = run.credits && weeklyCredits !== undefined ? { ...run.credits, max: weeklyCredits - run.credits.cost } : undefined;
+    if (charge && charge.max < 0) throw new CreditsExhaustedError();
     const items = [
       { Put: { TableName: this.table, Item: { ...this.metaKey(run.runId), ...run }, ConditionExpression: 'attribute_not_exists(PK)' } },
       { Put: { TableName: this.table, Item: this.listRow(run) } },
       ...(queued ? [{ Put: { TableName: this.table, Item: { PK: keys.QUEUE_PK, SK: keys.queueSk(run.createdAt, run.runId), runId: run.runId } } }] : []),
+      ...(charge
+        ? [
+            {
+              Update: {
+                TableName: this.table,
+                Key: { PK: keys.userLockPk(run.createdBy), SK: keys.creditsSk(charge.week) },
+                UpdateExpression: 'ADD used :cost SET #ttl = :ttl',
+                ConditionExpression: 'attribute_not_exists(used) OR used <= :max',
+                ExpressionAttributeNames: { '#ttl': TTL_ATTRIBUTE },
+                ExpressionAttributeValues: { ':cost': charge.cost, ':max': charge.max, ':ttl': creditsExpiry(charge.week) },
+              },
+            },
+          ]
+        : []),
       ...(queued
         ? [
             {
@@ -104,10 +132,33 @@ export class RunRepository {
       await this.doc.send(new TransactWriteCommand({ TransactItems: items }));
     } catch (err) {
       const reasons = err instanceof TransactionCanceledException ? err.CancellationReasons : undefined;
-      const lock = reasons?.[items.length - 1]?.Code;
-      if (queued && (lock === 'ConditionalCheckFailed' || lock === 'TransactionConflict')) throw new UserRunConflictError();
+      const failed = (i: number) => reasons?.[i]?.Code === 'ConditionalCheckFailed' || reasons?.[i]?.Code === 'TransactionConflict';
+      // The lock is the last item and the charge the one before it.
+      if (charge && reasons?.[items.length - 2]?.Code === 'ConditionalCheckFailed') throw new CreditsExhaustedError();
+      if (queued && failed(items.length - 1)) throw new UserRunConflictError();
       throw err;
     }
+  }
+
+  /** Credits `sub` used in `week` (Monday `YYYY-MM-DD`). */
+  async creditsUsed(sub: string, week: string): Promise<number> {
+    const res = await this.doc.send(new GetCommand({ TableName: this.table, Key: { PK: keys.userLockPk(sub), SK: keys.creditsSk(week) }, ConsistentRead: true }));
+    return (res.Item?.used as number | undefined) ?? 0;
+  }
+
+  /** Give a run's credits back (a run that failed, ADR 0028). */
+  async refundCredits(sub: string, credits: NonNullable<Run['credits']>): Promise<void> {
+    await this.doc.send(
+      new UpdateCommand({
+        TableName: this.table,
+        Key: { PK: keys.userLockPk(sub), SK: keys.creditsSk(credits.week) },
+        UpdateExpression: 'ADD used :back',
+        ConditionExpression: 'attribute_exists(used)',
+        ExpressionAttributeValues: { ':back': -credits.cost },
+      }),
+    ).catch((err: unknown) => {
+      if (!isConflict(err)) throw err; // the week row expired: nothing to give back
+    });
   }
 
   /** The user's latest simulation (terminal or not), from the user lock. */
@@ -160,7 +211,7 @@ export class RunRepository {
   }
 
   /**
-   * The runs of `sub`, newest first (ADR 0027). DynamoDB applies `Limit` before the filter, so a page can hold fewer
+   * The runs of `sub` plus the showcase runs (ADR 0028), newest first (ADR 0027). DynamoDB applies `Limit` before the filter, so a page can hold fewer
    * rows than `limit`, even none, while `nextCursor` is set: callers page until it is null.
    * shortcut: reads every user's rows of the shared `RUNS` partition; move to a per-user partition when users grow.
    */
@@ -169,8 +220,8 @@ export class RunRepository {
       new QueryCommand({
         TableName: this.table,
         KeyConditionExpression: 'PK = :pk',
-        FilterExpression: 'createdBy = :sub',
-        ExpressionAttributeValues: { ':pk': keys.RUNS_PK, ':sub': sub },
+        FilterExpression: 'createdBy IN (:sub, :showcase)',
+        ExpressionAttributeValues: { ':pk': keys.RUNS_PK, ':sub': sub, ':showcase': SHOWCASE_OWNER },
         ScanIndexForward: false,
         Limit: limit,
         ExclusiveStartKey: decodeCursor(cursor),

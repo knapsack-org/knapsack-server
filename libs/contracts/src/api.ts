@@ -26,6 +26,12 @@ export const PROBLEM_TYPES = {
   runInProgress: 'urn:knapsack:problem:run-in-progress',
   /** Only a terminal run can be deleted (ADR 0027): cancel it first. */
   runNotDeletable: 'urn:knapsack:problem:run-not-deletable',
+  /** The account type cannot do this (ADR 0028): a viewer runs or uploads. */
+  accountNotAllowed: 'urn:knapsack:problem:account-not-allowed',
+  /** The request asks more than the account type allows (`errors` lists each breach). */
+  configNotAllowed: 'urn:knapsack:problem:config-not-allowed',
+  /** The run costs more credits than are left this week. */
+  creditsExhausted: 'urn:knapsack:problem:credits-exhausted',
 } as const;
 
 /** `POST /api/v1/runs` → 202. */
@@ -55,6 +61,10 @@ export const CACHE_CONTROL = {
   noStore: 'no-store',
   /** Runs and result files (Q39). */
   privateNoStore: 'private, no-store',
+  /** Showcase list (ADR 0028): shared by every guest, may change when the set is tuned. */
+  publicList: 'public, max-age=300',
+  /** Showcase run and result files: never change once stored. */
+  publicImmutable: 'public, max-age=86400',
 } as const;
 
 export const SECURITY_HEADERS = {

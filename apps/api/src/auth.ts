@@ -5,8 +5,8 @@ import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { bearerToken, originChecker, type TokenVerifier } from './access';
 import { SERVICE_NAME, TOKEN_VERIFIER } from './tokens';
 
-/** Request with the caller's Cognito / mock-OIDC subject (stored as `createdBy`, never shown). */
-export type AuthedRequest = Request & { user?: { sub: string } };
+/** Request with the caller's Cognito / mock-OIDC subject (stored as `createdBy`, never shown) and groups (ADR 0028). */
+export type AuthedRequest = Request & { user?: { sub: string; groups: string[] } };
 
 @Injectable()
 export class JwtGuard implements CanActivate {

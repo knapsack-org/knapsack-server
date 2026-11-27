@@ -6,7 +6,7 @@ import type { Deps } from '../../orchestrator/src/steps';
 import { joseVerifier, type TokenVerifier } from './access';
 import { JwtGuard } from './auth';
 import { loadCatalog, RequestValidator } from './catalog';
-import { AlgorithmsController, RunsController } from './runs.controller';
+import { AlgorithmsController, MeController, PublicRunsController, RunsController } from './runs.controller';
 import { API_CONFIG, CATALOG, DEPS, TOKEN_VERIFIER } from './tokens';
 
 @Controller('health')
@@ -19,9 +19,9 @@ export class HealthController {
   }
 }
 
-/** api (PLAN §6): runs, algorithms, health. Orchestrator steps run in-process (LocalRunner) when LOCAL=1. */
+/** api (PLAN §6): runs, algorithms, health, me and the public showcase runs (ADR 0028). Orchestrator steps run in-process (LocalRunner) when LOCAL=1. */
 @Module({
-  controllers: [HealthController, AlgorithmsController, RunsController],
+  controllers: [HealthController, AlgorithmsController, RunsController, MeController, PublicRunsController],
   providers: [
     { provide: API_CONFIG, useFactory: (): ApiEnv => loadConfig(apiEnvSchema) },
     { provide: DEPS, inject: [API_CONFIG], useFactory: (config: ApiEnv): Deps => createDeps(config, { local: config.LOCAL }) },

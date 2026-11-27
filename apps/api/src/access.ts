@@ -1,9 +1,10 @@
 // Plain TS (no Nest): shared by `api` and the `api-stream` platform bundle.
 import { timingSafeEqual } from 'node:crypto';
 import { GetParameterCommand, SSMClient } from '@aws-sdk/client-ssm';
+import { GROUPS_CLAIM } from '@ks/contracts';
 
-/** Checks an access token and returns its subject. */
-export type TokenVerifier = (token: string) => Promise<{ sub: string }>;
+/** Checks an access token and returns its subject and Cognito groups (ADR 0028). */
+export type TokenVerifier = (token: string) => Promise<{ sub: string; groups: string[] }>;
 
 export interface OidcConfig {
   OIDC_ISSUER: string;
@@ -24,7 +25,8 @@ export function joseVerifier(config: OidcConfig): TokenVerifier {
     jwks ??= jose.createRemoteJWKSet(new URL(jwksUrl));
     const { payload } = await jose.jwtVerify(token, jwks, { issuer: config.OIDC_ISSUER });
     if (payload.token_use !== 'access' || payload.client_id !== config.OIDC_CLIENT_ID || !payload.sub) throw new Error('not an access token of this client');
-    return { sub: payload.sub };
+    const groups = payload[GROUPS_CLAIM];
+    return { sub: payload.sub, groups: Array.isArray(groups) ? groups.filter((g): g is string => typeof g === 'string') : [] };
   };
 }
 
