@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { algorithmIdSchema, environmentSchema, isoDateTimeSchema, ulidSchema } from './common';
 import { runRequestSchema } from './run-request';
+import { useCaseIdSchema } from './use-cases';
 
 export const RUN_STATUSES = ['queued', 'preparing', 'starting', 'running', 'formatting', 'succeeded', 'failed', 'cancelled'] as const;
 export const runStatusSchema = z.enum(RUN_STATUSES);
@@ -86,6 +87,8 @@ export const runListEntrySchema = z.strictObject({
   phasesSeconds: z.partialRecord(phaseSchema, z.number().min(0)),
   source: runSourceSchema.optional(),
   fileName: z.string().min(1).max(255).optional(),
+  /** `request.use_case` (ADR 0026); absent for uploads and for list rows written before ADR 0027. */
+  useCase: useCaseIdSchema.optional(),
 });
 export type RunListEntry = z.infer<typeof runListEntrySchema>;
 

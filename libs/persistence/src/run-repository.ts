@@ -25,6 +25,7 @@ export function listEntry(run: Run): RunListEntry {
     phasesSeconds: phaseSeconds(run.phases),
     ...(run.source && { source: run.source }),
     ...(run.fileName && { fileName: run.fileName }),
+    ...(run.request.use_case && { useCase: run.request.use_case }),
   };
 }
 
@@ -48,6 +49,14 @@ export class UserRunConflictError extends Error {
   }
 }
 
+/** The run changed between the read and the delete; the caller reads it again. */
+export class RunChangedError extends Error {
+  constructor(runId: string) {
+    super(`run ${runId} changed`);
+    this.name = 'RunChangedError';
+  }
+}
+
 export class InvalidCursorError extends Error {
   constructor() {
     super('invalid cursor');
@@ -63,7 +72,8 @@ export class RunRepository {
   ) {}
 
   private metaKey = (runId: string) => ({ PK: keys.runPk(runId), SK: keys.META_SK });
-  private listRow = (run: Run) => ({ PK: keys.RUNS_PK, SK: keys.runsSk(run.createdAt, run.runId), ...listEntry(run) });
+  /** `createdBy` is stored for the owner filter of `list` (ADR 0027) and stripped before the row leaves the server. */
+  private listRow = (run: Run) => ({ PK: keys.RUNS_PK, SK: keys.runsSk(run.createdAt, run.runId), ...listEntry(run), createdBy: run.createdBy });
 
   /**
    * META + list row; a queued run also gets a queue row and takes the user lock, on condition that the lock still
@@ -149,19 +159,70 @@ export class RunRepository {
     throw new Error(`run ${runId}: too many concurrent updates`);
   }
 
-  async list(limit: number, cursor?: string): Promise<RunList> {
+  /**
+   * The runs of `sub`, newest first (ADR 0027). DynamoDB applies `Limit` before the filter, so a page can hold fewer
+   * rows than `limit`, even none, while `nextCursor` is set: callers page until it is null.
+   * shortcut: reads every user's rows of the shared `RUNS` partition; move to a per-user partition when users grow.
+   */
+  async list(sub: string, limit: number, cursor?: string): Promise<RunList> {
     const res = await this.doc.send(
       new QueryCommand({
         TableName: this.table,
         KeyConditionExpression: 'PK = :pk',
-        ExpressionAttributeValues: { ':pk': keys.RUNS_PK },
+        FilterExpression: 'createdBy = :sub',
+        ExpressionAttributeValues: { ':pk': keys.RUNS_PK, ':sub': sub },
         ScanIndexForward: false,
         Limit: limit,
         ExclusiveStartKey: decodeCursor(cursor),
       }),
     );
-    const items = (res.Items ?? []).map(({ PK: _pk, SK: _sk, ...entry }) => entry as RunListEntry);
+    const items = (res.Items ?? []).map(({ PK: _pk, SK: _sk, createdBy: _by, ...entry }) => entry as RunListEntry);
     return { items, nextCursor: encodeCursor(res.LastEvaluatedKey) };
+  }
+
+  /** META and list row in one transaction, on condition that the run is still at the version read (ADR 0027). */
+  async delete(run: Pick<Run, 'runId' | 'createdAt' | 'version'>): Promise<void> {
+    try {
+      await this.doc.send(
+        new TransactWriteCommand({
+          TransactItems: [
+            { Delete: { TableName: this.table, Key: this.metaKey(run.runId), ConditionExpression: 'version = :v', ExpressionAttributeValues: { ':v': run.version } } },
+            { Delete: { TableName: this.table, Key: { PK: keys.RUNS_PK, SK: keys.runsSk(run.createdAt, run.runId) } } },
+          ],
+        }),
+      );
+    } catch (err) {
+      if (isConflict(err)) throw new RunChangedError(run.runId);
+      throw err;
+    }
+  }
+
+  /** List rows without `createdBy` (written before ADR 0027), for the one-off backfill. */
+  async listRowsWithoutOwner(): Promise<{ runId: string; createdAt: string }[]> {
+    const out: { runId: string; createdAt: string }[] = [];
+    let start: Record<string, unknown> | undefined;
+    do {
+      const res = await this.doc.send(
+        new QueryCommand({
+          TableName: this.table,
+          KeyConditionExpression: 'PK = :pk',
+          FilterExpression: 'attribute_not_exists(createdBy)',
+          ExpressionAttributeValues: { ':pk': keys.RUNS_PK },
+          ExclusiveStartKey: start,
+        }),
+      );
+      for (const item of res.Items ?? []) out.push({ runId: item.runId as string, createdAt: item.createdAt as string });
+      start = res.LastEvaluatedKey;
+    } while (start);
+    return out;
+  }
+
+  /** Rewrite the list row from META (backfill): adds `createdBy` and `useCase`; false when META is gone. */
+  async rewriteListRow(runId: string): Promise<boolean> {
+    const run = await this.get(runId);
+    if (!run) return false;
+    await this.doc.send(new PutCommand({ TableName: this.table, Item: this.listRow(run) }));
+    return true;
   }
 
   async queuedCount(): Promise<number> {

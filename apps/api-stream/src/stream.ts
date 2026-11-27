@@ -35,13 +35,16 @@ export async function handleStream(event: LambdaFunctionURLEvent, stream: Respon
   const runId = EVENTS_PATH.exec(path)?.[1];
   if (event.requestContext.http.method !== 'GET' || !runId) return problem(deps, stream, 404, 'Not Found', 'Not found.', path);
   const token = bearerToken(headers.authorization);
+  let sub: string;
   try {
     if (!token) throw new Error('no token');
-    await deps.verify(token);
+    ({ sub } = await deps.verify(token));
   } catch {
     return problem(deps, stream, 401, 'Unauthorized', 'A valid bearer token is required.', path);
   }
-  if (!ulidSchema.safeParse(runId).success || !(await deps.runs.get(runId))) return problem(deps, stream, 404, 'Not Found', `Run ${runId} not found.`, path);
+  // Another user's run is 404 like an unknown id (ADR 0027).
+  const run = ulidSchema.safeParse(runId).success ? await deps.runs.get(runId) : undefined;
+  if (!run || run.createdBy !== sub) return problem(deps, stream, 404, 'Not Found', `Run ${runId} not found.`, path);
 
   const out = deps.withMetadata(stream, {
     statusCode: 200,
