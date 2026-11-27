@@ -1,5 +1,6 @@
 import { runRequestSchema, USE_CASES, type Run } from '@ks/contracts';
-import { cancel, fail, NotCancellableError, startNext, workerRequest, type Deps } from './steps';
+import type { LaunchRequest } from './launchers';
+import { cancel, fail, NotCancellableError, startNext, startWorker, workerRequest, type Deps } from './steps';
 
 const run = (status: Run['status']): Run => ({
   runId: '01JDZ8K6Q4N2M3P5R7S9T1V3W5',
@@ -44,6 +45,28 @@ describe('orchestrator steps', () => {
     expect(use_case).toBe('cutting_stock');
     expect(workerRequest(request)).toEqual(rest);
     expect(request.use_case).toBe('cutting_stock'); // the stored request keeps it
+  });
+
+  it('leaves computers out of the worker job (ADR 0029)', () => {
+    const request = runRequestSchema.parse({ computers: { python: 'c7g.4xlarge-spot' } });
+    expect(workerRequest(request)).not.toHaveProperty('computers');
+    expect(request.computers).toEqual({ python: 'c7g.4xlarge-spot' });
+    expect(() => runRequestSchema.parse({ computers: { python: 'm5.24xlarge-spot' } })).toThrow();
+  });
+
+  it('startWorker launches the computer of the run: its type and market, on-demand on the retry (ADR 0029)', async () => {
+    const queued = { ...run('preparing'), request: runRequestSchema.parse({ computers: { python: 'c7g.xlarge-on-demand' } }) };
+    const t = deps(queued);
+    const launch = jest.fn(async (_r: LaunchRequest) => null);
+    const d = { ...t.d, launcher: { launch }, store: { putJson: jest.fn(async () => undefined) }, config: { BUCKET_NAME: 'b', TABLE_NAME: 't' } } as unknown as Deps;
+    await startWorker(d, queued.runId, 'python', null);
+    await startWorker(d, queued.runId, 'matlab', null);
+    await startWorker(d, queued.runId, 'matlab', null, 'on-demand');
+    expect(launch.mock.calls.map(([r]) => [r.env, r.instanceType, r.market])).toEqual([
+      ['python', 'c7g.xlarge', 'on-demand'],
+      ['matlab', 'c7g.xlarge', 'spot'],
+      ['matlab', 'c7g.xlarge', 'on-demand'],
+    ]);
   });
 
   it('fail stops workers, records the error, releases the lock and starts the next run', async () => {

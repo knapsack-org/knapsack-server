@@ -9,6 +9,7 @@ import {
   LIMITS,
   unique,
 } from './common';
+import { computerIdSchema } from './computers';
 import { useCaseIdSchema, useCaseIssues } from './use-cases';
 
 const D = DEFAULT_INSTANCE_CONFIG;
@@ -50,6 +51,8 @@ export const runRequestSchema = z
       .min(1)
       .refine(unique, 'environments must be unique')
       .default([...ENVIRONMENTS]),
+    /** Optional (ADR 0029): the worker computer per environment; absent = `DEFAULT_COMPUTER`. Ignored by local launchers. */
+    computers: z.partialRecord(environmentSchema, computerIdSchema).optional(),
     seed: z.number().int().min(0).max(2_147_483_646).default(DEFAULT_SEED),
     instances: requestInstancesSchema.prefault({}),
     algorithms: z.array(algorithmIdSchema).min(1).refine(unique, 'algorithms must be unique').optional(),

@@ -7,5 +7,5 @@ import { lambdaDeps } from './lambda-deps';
  * `Spot.Interrupted` / `States.HeartbeatTimeout` passes `market: "on-demand"`.
  */
 export const handler = async (event: { runId: string; env: Environment; taskToken: string; market?: Vm['market'] }) => ({
-  vm: await startWorker(lambdaDeps(), event.runId, event.env, event.taskToken, event.market ?? 'spot'),
+  vm: await startWorker(lambdaDeps(), event.runId, event.env, event.taskToken, event.market),
 });
