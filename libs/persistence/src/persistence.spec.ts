@@ -25,6 +25,14 @@ describe('listEntry', () => {
       phasesSeconds: { queued: 2.5 },
     });
   });
+
+  it('carries the use case of the request, never the owner (ADR 0027)', () => {
+    const r = run(1, 'succeeded');
+    r.request.use_case = 'cargo_loading';
+    const entry = listEntry(r);
+    expect(entry.useCase).toBe('cargo_loading');
+    expect(entry).not.toHaveProperty('createdBy');
+  });
 });
 
 describe('RunStatusReader', () => {

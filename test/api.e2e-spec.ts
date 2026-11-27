@@ -1,11 +1,12 @@
 import './support/env';
 import Ajv2020 from 'ajv/dist/2020';
 import request from 'supertest';
-import { manifestSchema, instanceSetSchema, PROBLEM_TYPES, runV4Schema, SSE_EVENTS } from '@ks/contracts';
-import { nowIso } from '@ks/persistence';
+import { PutCommand } from '@aws-sdk/lib-dynamodb';
+import { keys, manifestSchema, instanceSetSchema, PROBLEM_TYPES, runV4Schema, s3Keys, SSE_EVENTS } from '@ks/contracts';
+import { listEntry, nowIso } from '@ks/persistence';
 import { RequestValidator } from '../apps/api/src/catalog';
 import { ulid } from '../apps/api/src/ulid';
-import { startNext } from '../apps/orchestrator/src/steps';
+import { cancel, startNext } from '../apps/orchestrator/src/steps';
 import { createE2eApp, waitFor, type E2eApp } from './support/e2e';
 
 const API = '/api/v1';
@@ -148,7 +149,9 @@ describe('run lifecycle', () => {
     const small = { environments: ['python'], instances: { count: 2 } };
     const b = await queueAs('other-user', small);
     expect((await t.deps.repo.get(b))!.status).toBe('queued');
-    await http().post(`${API}/runs/${b}/cancel`).set(auth()).expect(202, { runId: b, status: 'cancelled' });
+    // Another user's run is 404 to this user (ADR 0027); its owner cancels it.
+    await http().post(`${API}/runs/${b}/cancel`).set(auth()).expect(404);
+    expect((await cancel(t.deps, b))?.status).toBe('cancelled');
     const c = await queueAs('third-user', small);
     await waitFor(t.deps, a, (r) => r.status === 'running');
     await http().post(`${API}/runs/${a}/cancel`).set(auth()).expect(202);
@@ -168,7 +171,7 @@ describe('run lifecycle', () => {
     // Another user is not blocked (it waits in the queue behind a).
     const other = await queueAs('other-user', body);
     expect((await t.deps.repo.get(other))!.status).toBe('queued');
-    await http().post(`${API}/runs/${other}/cancel`).set(auth()).expect(202);
+    await cancel(t.deps, other);
     await http().post(`${API}/runs/${a}/cancel`).set(auth()).expect(202);
     expect((await waitFor(t.deps, a)).status).toBe('cancelled');
     expect(await active()).toEqual({ runId: null });
@@ -199,7 +202,7 @@ describe('run lifecycle', () => {
     for (let i = 0; i < 5; i++) queued.push(await queueAs(`user-${i}`, { environments: ['python'], instances: { count: 1 } }));
     const full = await post({}).expect(409);
     expect(full.body.type).toBe(PROBLEM_TYPES.queueFull);
-    for (const id of queued) await http().post(`${API}/runs/${id}/cancel`).set(auth()).expect(202);
+    for (const id of queued) await cancel(t.deps, id);
     await t.deps.repo.releaseLock('HOLDER');
 
     await t.deps.repo.setRunsEnabled(false);
@@ -210,10 +213,84 @@ describe('run lifecycle', () => {
   });
 
   it('pages the run list newest first with a cursor', async () => {
-    const first = await http().get(`${API}/runs?limit=2`).set(auth()).expect(200);
-    const next = await http().get(`${API}/runs?limit=2&cursor=${first.body.nextCursor}`).set(auth()).expect(200);
-    const ids = [...first.body.items, ...next.body.items].map((e: { runId: string }) => e.runId);
-    expect(new Set(ids).size).toBe(4);
+    // Other users' rows are filtered out after `limit` (ADR 0027), so pages can be short: follow the cursor to the end.
+    const ids: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const page: request.Response = await http()
+        .get(`${API}/runs?limit=2${cursor ? `&cursor=${cursor}` : ''}`)
+        .set(auth())
+        .expect(200);
+      expect(page.body.items.length).toBeLessThanOrEqual(2);
+      ids.push(...page.body.items.map((e: { runId: string }) => e.runId));
+      cursor = page.body.nextCursor;
+    } while (cursor);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids.length).toBeGreaterThanOrEqual(4);
     expect([...ids].sort().reverse()).toEqual(ids);
+  });
+});
+
+describe('owner and delete (ADR 0027)', () => {
+  /** Every row of the caller's list, following the cursor through short and empty pages. */
+  async function allRuns(): Promise<{ runId: string }[]> {
+    const out: { runId: string }[] = [];
+    let cursor: string | null = null;
+    do {
+      const res: request.Response = await http()
+        .get(`${API}/runs?limit=2${cursor ? `&cursor=${cursor}` : ''}`)
+        .set(auth())
+        .expect(200);
+      out.push(...res.body.items);
+      expect(res.body.items.every((e: object) => !('createdBy' in e))).toBe(true);
+      cursor = res.body.nextCursor;
+    } while (cursor);
+    return out;
+  }
+
+  it("lists only the caller's runs and answers 404 on another user's run", async () => {
+    t.fake.stepMs = 50;
+    const theirs = await queueAs('other-user', { environments: ['python'], instances: { count: 1 } });
+    expect((await waitFor(t.deps, theirs)).status).toBe('succeeded');
+    expect((await allRuns()).map((r) => r.runId)).not.toContain(theirs);
+    await http().get(`${API}/runs/${theirs}`).set(auth()).expect(404);
+    await http().get(`${API}/runs/${theirs}/events`).set(auth()).expect(404);
+    await http().get(`${API}/runs/${theirs}/files/manifest.json`).set(auth()).expect(404);
+    await http().post(`${API}/runs/${theirs}/cancel`).set(auth()).expect(404);
+    await http().delete(`${API}/runs/${theirs}`).set(auth()).expect(404);
+    expect(await t.deps.repo.get(theirs)).toBeDefined();
+  });
+
+  it('deletes a finished run (rows and files), refuses one that is not finished', async () => {
+    t.fake.stepMs = 300;
+    const id = (await post({ environments: ['python'], instances: { count: 4 } }).expect(202)).body.runId;
+    const busy = await http().delete(`${API}/runs/${id}`).set(auth()).expect(409);
+    expect(busy.body.type).toBe(PROBLEM_TYPES.runNotDeletable);
+    t.fake.stepMs = 50;
+    expect((await waitFor(t.deps, id)).status).toBe('succeeded');
+    expect((await t.deps.store.list(s3Keys.runPrefix(id))).length).toBeGreaterThan(0);
+
+    await http().delete(`${API}/runs/${id}`).set(auth()).expect(204);
+    expect(await t.deps.repo.get(id)).toBeUndefined();
+    expect(await t.deps.store.list(s3Keys.runPrefix(id))).toEqual([]);
+    expect((await allRuns()).map((r) => r.runId)).not.toContain(id);
+    await http().get(`${API}/runs/${id}`).set(auth()).expect(404);
+    await http().delete(`${API}/runs/${id}`).set(auth()).expect(404);
+    // The user lock left on the deleted run counts as free.
+    const next = (await post({ environments: ['python'], instances: { count: 1 } }).expect(202)).body.runId;
+    expect((await waitFor(t.deps, next)).status).toBe('succeeded');
+  });
+
+  it('backfills the owner of list rows written before ADR 0027', async () => {
+    t.fake.stepMs = 50;
+    const id = (await post({ environments: ['python'], instances: { count: 1 } }).expect(202)).body.runId;
+    const run = await waitFor(t.deps, id);
+    // The row as it was written before: no createdBy, so it drops out of the list.
+    await t.deps.repo.doc.send(new PutCommand({ TableName: t.deps.repo.table, Item: { PK: keys.RUNS_PK, SK: keys.runsSk(run.createdAt, id), ...listEntry(run) } }));
+    expect((await allRuns()).map((r) => r.runId)).not.toContain(id);
+    expect((await t.deps.repo.listRowsWithoutOwner()).map((r) => r.runId)).toEqual([id]);
+    expect(await t.deps.repo.rewriteListRow(id)).toBe(true);
+    expect(await t.deps.repo.listRowsWithoutOwner()).toEqual([]);
+    expect((await allRuns()).map((r) => r.runId)).toContain(id);
   });
 });

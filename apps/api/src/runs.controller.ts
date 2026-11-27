@@ -3,6 +3,7 @@ import {
   Body,
   ConflictException,
   Controller,
+  Delete,
   Get,
   HttpCode,
   Inject,
@@ -36,8 +37,8 @@ import {
   type RunRequest,
 } from '@ks/contracts';
 import { checkUploadedRunFile, gzipJson, OutputValidationError } from '@ks/output';
-import { InvalidCursorError, nowIso, RunStatusReader, toPublicRun, UserRunConflictError } from '@ks/persistence';
-import type { Request, Response } from 'express';
+import { InvalidCursorError, nowIso, RunChangedError, RunStatusReader, toPublicRun, UserRunConflictError } from '@ks/persistence';
+import type { Response } from 'express';
 import { cancel, NotCancellableError, startNext, type Deps } from '../../orchestrator/src/steps';
 import { JwtGuard, type AuthedRequest } from './auth';
 import { jsonBody, RequestValidator } from './catalog';
@@ -75,9 +76,10 @@ export class RunsController {
     this.reader = new RunStatusReader(deps.repo);
   }
 
-  private async load(id: string): Promise<Run> {
+  /** The caller's run; another user's run is 404 like an unknown id, so ids do not leak (ADR 0027). */
+  private async load(id: string, req: AuthedRequest): Promise<Run> {
     const run = ulidSchema.safeParse(id).success ? await this.deps.repo.get(id) : undefined;
-    if (!run) throw new NotFoundException(`Run ${id} not found.`);
+    if (!run || run.createdBy !== req.user!.sub) throw new NotFoundException(`Run ${id} not found.`);
     return run;
   }
 
@@ -170,13 +172,14 @@ export class RunsController {
     return { runId: await this.activeRunOf(req.user!.sub) };
   }
 
+  /** The caller's runs only (ADR 0027); a page may be short or empty while `nextCursor` is set. */
   @Get()
-  async list(@Query() query: Record<string, string>, @Res({ passthrough: true }) res: Response): Promise<RunList> {
+  async list(@Query() query: Record<string, string>, @Req() req: AuthedRequest, @Res({ passthrough: true }) res: Response): Promise<RunList> {
     const parsed = runListQuerySchema.safeParse(query);
     if (!parsed.success) throw parsed.error;
     res.setHeader('Cache-Control', CACHE_CONTROL.privateNoStore);
     try {
-      return await this.deps.repo.list(parsed.data.limit, parsed.data.cursor);
+      return await this.deps.repo.list(req.user!.sub, parsed.data.limit, parsed.data.cursor);
     } catch (err) {
       if (err instanceof InvalidCursorError) throw new BadRequestException('The cursor is not valid.');
       throw err;
@@ -185,8 +188,8 @@ export class RunsController {
 
   /** ETag = version; `If-None-Match` → 304 (polling fallback, PLAN §8). */
   @Get(':id')
-  async get(@Param('id') id: string, @Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<PublicRun | undefined> {
-    const run = await this.load(id);
+  async get(@Param('id') id: string, @Req() req: AuthedRequest, @Res({ passthrough: true }) res: Response): Promise<PublicRun | undefined> {
+    const run = await this.load(id, req);
     const etag = `"${run.version}"`;
     res.setHeader('ETag', etag).setHeader('Cache-Control', CACHE_CONTROL.privateNoStore);
     if (req.headers['if-none-match'] === etag) {
@@ -198,8 +201,8 @@ export class RunsController {
 
   /** SSE (P5): `run` per version change, `: ping` every 15 s, `end` on a terminal status; resumes after Last-Event-ID. */
   @Get(':id/events')
-  async events(@Param('id') id: string, @Req() req: Request, @Res() res: Response): Promise<void> {
-    await this.load(id);
+  async events(@Param('id') id: string, @Req() req: AuthedRequest, @Res() res: Response): Promise<void> {
+    await this.load(id, req);
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': CACHE_CONTROL.privateNoStore, Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
     res.flushHeaders();
     const controller = new AbortController();
@@ -211,8 +214,8 @@ export class RunsController {
 
   @Post(':id/cancel')
   @HttpCode(202)
-  async cancel(@Param('id') id: string): Promise<{ runId: string; status: Run['status'] }> {
-    await this.load(id);
+  async cancel(@Param('id') id: string, @Req() req: AuthedRequest): Promise<{ runId: string; status: Run['status'] }> {
+    await this.load(id, req);
     try {
       const run = await cancel(this.deps, id);
       return { runId: id, status: run?.status ?? 'cancelled' };
@@ -222,10 +225,29 @@ export class RunsController {
     }
   }
 
+  /**
+   * 204: the caller's terminal run is gone for good (ADR 0027): META and list row first, then `runs/<id>/` in S3 (an
+   * object left by a failed cleanup has no META, so no route reaches it). 409 while the run is not terminal.
+   */
+  @Delete(':id')
+  @HttpCode(204)
+  async remove(@Param('id') id: string, @Req() req: AuthedRequest): Promise<void> {
+    const run = await this.load(id, req);
+    const refuse = (message: string) => new ConflictException({ type: PROBLEM_TYPES.runNotDeletable, message });
+    if (!isTerminalStatus(run.status)) throw refuse('Only a finished run can be deleted: cancel it first.');
+    try {
+      await this.deps.repo.delete(run);
+    } catch (err) {
+      if (err instanceof RunChangedError) throw refuse('The run changed while it was being deleted; try again.');
+      throw err;
+    }
+    await this.deps.store.deletePrefix(s3Keys.runPrefix(id));
+  }
+
   /** Result files as stored: gzip bodies with `Content-Encoding: gzip` (PLAN §4). */
   @Get(':id/files/:name')
-  async file(@Param('id') id: string, @Param('name') name: string, @Res() res: Response): Promise<void> {
-    await this.load(id);
+  async file(@Param('id') id: string, @Param('name') name: string, @Req() req: AuthedRequest, @Res() res: Response): Promise<void> {
+    await this.load(id, req);
     const body = FILE_NAME.test(name) ? await this.deps.store.getBytes(s3Keys.runObject(id, name)) : undefined;
     if (!body) throw new NotFoundException(`File ${name} not found.`);
     res.setHeader('Content-Type', 'application/json').setHeader('Cache-Control', CACHE_CONTROL.privateNoStore);

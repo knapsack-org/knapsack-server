@@ -1,4 +1,4 @@
-import { GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, NoSuchKey, NotFound, PutObjectCommand, type S3Client } from '@aws-sdk/client-s3';
+import { DeleteObjectsCommand, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, NoSuchKey, NotFound, PutObjectCommand, type S3Client } from '@aws-sdk/client-s3';
 
 /** S3 bucket `knapsack-runs` (PLAN §4). Keys come from `s3Keys` in @ks/contracts. */
 export class ObjectStore {
@@ -36,6 +36,19 @@ export class ObjectStore {
   async list(prefix: string): Promise<string[]> {
     const res = await this.s3.send(new ListObjectsV2Command({ Bucket: this.bucket, Prefix: prefix }));
     return (res.Contents ?? []).map((o) => o.Key!).sort();
+  }
+
+  /** Delete every object under `prefix` (a run's folder, ADR 0027), a page of at most 1000 keys at a time; returns the count. */
+  async deletePrefix(prefix: string): Promise<number> {
+    let deleted = 0;
+    for (;;) {
+      const res = await this.s3.send(new ListObjectsV2Command({ Bucket: this.bucket, Prefix: prefix }));
+      const keys = (res.Contents ?? []).map((o) => ({ Key: o.Key! }));
+      if (!keys.length) return deleted;
+      const out = await this.s3.send(new DeleteObjectsCommand({ Bucket: this.bucket, Delete: { Objects: keys, Quiet: true } }));
+      if (out.Errors?.length) throw new Error(`could not delete ${out.Errors.length} objects under ${prefix}: ${out.Errors[0].Code}`);
+      deleted += keys.length;
+    }
   }
 
   async exists(key: string): Promise<boolean> {

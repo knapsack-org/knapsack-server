@@ -24,6 +24,8 @@ export const PROBLEM_TYPES = {
   notCancellable: 'urn:knapsack:problem:not-cancellable',
   /** The user already has a queued or running simulation (one at a time); `GET /runs/active` names it. */
   runInProgress: 'urn:knapsack:problem:run-in-progress',
+  /** Only a terminal run can be deleted (ADR 0027): cancel it first. */
+  runNotDeletable: 'urn:knapsack:problem:run-not-deletable',
 } as const;
 
 /** `POST /api/v1/runs` → 202. */

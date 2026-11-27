@@ -62,6 +62,7 @@ describe('api-stream', () => {
     ['wrong origin', event(`/api/v1/runs/${RUN_ID}/events`), { checkOrigin: async () => false }, 403],
     ['other path', event('/api/v1/runs'), {}, 404],
     ['unknown run', event('/api/v1/runs/01JDZ8K6Q4N2M3P5R7S9T1V3W6/events'), { runs: { get: async () => undefined } }, 404],
+    ["another user's run", event(`/api/v1/runs/${RUN_ID}/events`), { runs: { get: async () => ({ ...run(1, 'running'), createdBy: 'other-user' }) } }, 404],
   ])('rejects %s as problem+json', async (_name, e, overrides, status) => {
     const t = deps([run(1, 'running')], overrides as Partial<StreamDeps>);
     await handleStream(e, t.stream, t.deps);
