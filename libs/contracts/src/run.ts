@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { algorithmIdSchema, environmentSchema, isoDateTimeSchema, ulidSchema } from './common';
-import { runRequestSchema } from './run-request';
+import { storedRunRequestSchema } from './run-request';
 import { useCaseIdSchema } from './use-cases';
 
 export const RUN_STATUSES = ['queued', 'preparing', 'starting', 'running', 'formatting', 'succeeded', 'failed', 'cancelled'] as const;
@@ -60,7 +60,7 @@ export const runSchema = z.strictObject({
   runId: ulidSchema,
   version: z.number().int().min(1),
   status: runStatusSchema,
-  request: runRequestSchema,
+  request: storedRunRequestSchema,
   createdAt: isoDateTimeSchema,
   createdBy: z.string().min(1),
   phases: z.partialRecord(phaseSchema, phaseSpanSchema),

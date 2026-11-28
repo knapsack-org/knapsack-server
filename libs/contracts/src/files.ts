@@ -12,7 +12,7 @@ import {
   sha256Schema,
   ulidSchema,
 } from './common';
-import { runRequestSchema } from './run-request';
+import { storedRunRequestSchema } from './run-request';
 import { runStatusSchema } from './run';
 import runV4Schema from '../schemas/run-v4.schema.json';
 
@@ -143,7 +143,7 @@ export const runFileName = (env: z.infer<typeof environmentSchema>) => `${env}.j
 export const manifestSchema = z.strictObject({
   run_id: ulidSchema,
   created: isoDateTimeSchema,
-  request: runRequestSchema,
+  request: storedRunRequestSchema,
   files: z.partialRecord(environmentSchema, z.enum([runFileName('matlab'), runFileName('python')])),
   instances: z.literal(INSTANCES_FILE_NAME),
   status: runStatusSchema,

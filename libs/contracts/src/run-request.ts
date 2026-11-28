@@ -42,7 +42,7 @@ export const requestAlgorithmConfigSchema = z.looseObject({
  * Body of `POST /api/v1/runs`, the worker job's `request` and the CLI's `--request` file (ADR 0014).
  * `algorithms` absent = every catalog algorithm; the reference `dp` is always added by the consumer.
  */
-export const runRequestSchema = z
+export const storedRunRequestSchema = z
   .strictObject({
     /** Optional (ADR 0026): absent = no use case. The instance settings must follow its rules; they are never clamped. */
     use_case: useCaseIdSchema.optional(),
@@ -57,10 +57,11 @@ export const runRequestSchema = z
     instances: requestInstancesSchema.prefault({}),
     algorithms: z.array(algorithmIdSchema).min(1).refine(unique, 'algorithms must be unique').optional(),
     algorithm_config: z.record(algorithmIdSchema, requestAlgorithmConfigSchema).default({}),
-  })
-  .superRefine((r, ctx) => {
-    if (r.use_case) for (const issue of useCaseIssues(r.use_case, r.instances)) ctx.addIssue({ code: 'custom', ...issue });
   });
+/** A request as sent: the stored shape plus the use-case rules (stored runs may follow earlier rules). */
+export const runRequestSchema = storedRunRequestSchema.superRefine((r, ctx) => {
+    if (r.use_case) for (const issue of useCaseIssues(r.use_case, r.instances)) ctx.addIssue({ code: 'custom', ...issue });
+});
 /** What clients send. */
 export type RunRequestInput = z.input<typeof runRequestSchema>;
 /** After parsing: defaults filled in. Stored in `Run.request`. */

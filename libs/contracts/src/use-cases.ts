@@ -28,14 +28,32 @@ export interface UseCase {
   };
 }
 
+/** Cargo loading counts containers in blocks: the real ships hold up to 24,346, the run limit is 200 items. */
+export const CONTAINERS_PER_ITEM = 125;
+/**
+ * The ships of cargo loading, smallest first: the first whose `maxItems` (largest real ship of the class in 20 ft boxes,
+ * / CONTAINERS_PER_ITEM, rounded down) covers `max_items` sets the capacity ratio; the last one takes all above.
+ */
+export const CARGO_SHIPS = [
+  { id: 'feeder', maxItems: 8, capacity_ratio: 0.7 },
+  { id: 'panamax', maxItems: 40, capacity_ratio: 0.75 },
+  { id: 'ulcv', maxItems: 194, capacity_ratio: 0.5 },
+] as const;
+export const cargoShip = (maxItems: number) => CARGO_SHIPS.find((s) => maxItems <= s.maxItems) ?? CARGO_SHIPS[2];
+
+/** The rules of use case `id` for a run of up to `maxItems` items (cargo loading: the ship sets the capacity ratio). */
+export const rulesFor = (id: UseCaseId, maxItems: number): UseCase['rules'] =>
+  id === 'cargo_loading' ? { ...USE_CASES[id].rules, capacity_ratio: { value: cargoShip(maxItems).capacity_ratio } } : USE_CASES[id].rules;
+
 // Units (Knapview texts and documentation/functional/parameters.md): weights and values are 1..max_coefficient integers,
 // so each story names what one unit is. Capacity is capacity_ratio times the total weight on offer.
 export const USE_CASES: Record<UseCaseId, UseCase> = {
-  // 1 weight unit = 1 kg (parcels 1–500 kg), 1 value unit = 4 €; n 40–200 at ratio 0.5 gives a truck of about 5–25 t.
+  // 1 item = 125 containers, 1 weight unit = 100 kg per container (12.5 t per item; 305 = 30.5 t, the box limit).
+  // Freight is priced per box, so uncorrelated. capacity_ratio is per ship (`rulesFor`); preset = Panamax.
   cargo_loading: {
-    rules: { count: { min: 10, max: 50 }, items: { min: 40, max: 200 }, max_coefficient: { value: 500 }, capacity_ratio: { value: 0.5 }, weak_noise_ratio: { min: 0.1, max: 0.3 } },
-    families: ['weakly_correlated'],
-    preset: { count: 20, min_items: 40, max_items: 200, max_coefficient: 500, capacity_ratio: 0.5, correlation: { families: ['weakly_correlated'], weak_noise_ratio: 0.2, strong_offset_ratio: 0.1 } },
+    rules: { count: { min: 10, max: 50 }, items: { min: 2, max: 194 }, max_coefficient: { value: 305 } },
+    families: ['uncorrelated'],
+    preset: { count: 20, min_items: 2, max_items: 40, max_coefficient: 305, capacity_ratio: 0.75, correlation: { families: ['uncorrelated'], weak_noise_ratio: 0.1, strong_offset_ratio: 0.1 } },
   },
   // 1 weight unit = 1 cm (pieces up to 2 m), 1 value unit = 2 €; price = length + a fixed cutting fee (offset);
   // n 6–30 at ratio 0.4 gives a bar of about 2.4–12 m.
@@ -50,7 +68,8 @@ type Settings = UseCase['preset'];
 
 /** Every way `settings` break use case `id`: the request path and a message. Empty = allowed. */
 export function useCaseIssues(id: UseCaseId, settings: Settings): { path: (string | number)[]; message: string }[] {
-  const { rules, families } = USE_CASES[id];
+  const { families } = USE_CASES[id];
+  const rules = rulesFor(id, settings.max_items);
   const issues: { path: (string | number)[]; message: string }[] = [];
   const check = (key: UseCaseRuleKey, path: string[], v: number) => {
     const rule = rules[key];
