@@ -1,13 +1,13 @@
 import { z } from 'zod';
 import { algorithmIdSchema, environmentSchema, ulidSchema } from './common';
-import { runRequestSchema } from './run-request';
+import { storedRunRequestSchema } from './run-request';
 import { vmSchema } from './run';
 
 /** `s3://<bucket>/runs/<runId>/<env>/job.json`, read by the worker-agent (PLAN §4, §6). `taskToken` null = local run. */
 export const workerJobSchema = z.strictObject({
   runId: ulidSchema,
   env: environmentSchema,
-  request: runRequestSchema,
+  request: storedRunRequestSchema,
   instancesKey: z.string().min(1),
   processes: z.number().int().min(1).nullable(),
   taskToken: z.string().min(1).nullable(),

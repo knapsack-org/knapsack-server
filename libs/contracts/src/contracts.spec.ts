@@ -14,6 +14,7 @@ import {
   RUN_SCHEMA_VERSION,
   runListQuerySchema,
   runRequestSchema,
+  storedRunRequestSchema,
   runSchema,
   runV4Schema,
   s3Keys,
@@ -63,14 +64,25 @@ describe('RunRequest', () => {
 
   it.each([
     ['count out of range', { count: 60 }, ['instances', 'count']],
-    ['min_items out of range', { min_items: 30 }, ['instances', 'min_items']],
+    ['min_items out of range', { min_items: 1 }, ['instances', 'min_items']],
     ['fixed coefficient changed', { max_coefficient: 900 }, ['instances', 'max_coefficient']],
     ['fixed families changed', { correlation: { ...USE_CASES.cargo_loading.preset.correlation, families: ['strongly_correlated'] } }, ['instances', 'correlation', 'families']],
-    ['bounded ratio out of range', { correlation: { ...USE_CASES.cargo_loading.preset.correlation, weak_noise_ratio: 0.5 } }, ['instances', 'correlation', 'weak_noise_ratio']],
+    ["another ship's capacity ratio", { max_items: 41 }, ['instances', 'capacity_ratio']],
   ])('rejects cargo_loading with %s, at the field', (_name, change, path) => {
     const r = runRequestSchema.safeParse({ use_case: 'cargo_loading', instances: { ...USE_CASES.cargo_loading.preset, ...change } });
     expect(r.success).toBe(false);
     expect(r.error?.issues.map((i) => i.path)).toEqual([path]);
+  });
+
+  it.each([[8, 0.7], [9, 0.75], [40, 0.75], [41, 0.5], [194, 0.5]])('cargo_loading up to %i items takes capacity ratio %f', (max_items, capacity_ratio) => {
+    const instances = { ...USE_CASES.cargo_loading.preset, max_items, capacity_ratio };
+    expect(runRequestSchema.safeParse({ use_case: 'cargo_loading', instances }).success).toBe(true);
+  });
+
+  it('reads a stored run that followed earlier use-case rules', () => {
+    const old = { ...runRequestSchema.parse({}), use_case: 'cargo_loading' };
+    expect(runRequestSchema.safeParse(old).success).toBe(false);
+    expect(storedRunRequestSchema.parse(old).use_case).toBe('cargo_loading');
   });
 
   it('keeps the use case in a stored manifest', () => {
