@@ -1,4 +1,4 @@
-import { runRequestSchema, USE_CASES, type Run } from '@ks/contracts';
+import { runRequestSchema, storedRunRequestSchema, USE_CASES, type Run } from '@ks/contracts';
 import type { LaunchRequest } from './launchers';
 import { cancel, fail, NotCancellableError, startNext, startWorker, workerRequest, type Deps } from './steps';
 
@@ -45,6 +45,15 @@ describe('orchestrator steps', () => {
     expect(use_case).toBe('cutting_stock');
     expect(workerRequest(request)).toEqual(rest);
     expect(request.use_case).toBe('cutting_stock'); // the stored request keeps it
+  });
+
+  it('leaves capacity_items out of the worker job: the benchmarks reject it and read capacities from the file (ADR 0032)', () => {
+    const { preset, algorithms } = USE_CASES.cargo_loading;
+    const request = runRequestSchema.parse({ use_case: 'cargo_loading', algorithms, instances: preset });
+    const job = workerRequest(request);
+    expect(job.instances).not.toHaveProperty('capacity_items');
+    expect(request.instances.capacity_items).toBe(2000); // the stored request keeps it
+    expect(storedRunRequestSchema.parse(job).instances).toEqual({ ...job.instances, capacity_ratio: 0.5 }); // still a valid job
   });
 
   it('leaves computers out of the worker job (ADR 0029)', () => {

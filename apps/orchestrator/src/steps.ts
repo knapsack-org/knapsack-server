@@ -58,13 +58,19 @@ export async function prepare(d: Deps, runId: string): Promise<{ runId: string; 
 }
 
 /**
- * The request a worker gets: without `use_case` (ADR 0026). Neither the worker nor the benchmarks use it, and a worker
- * image parses the job with the strict request schema of its own build, so an image older than the field would reject it.
+ * The request a worker gets: without `use_case` (ADR 0026), `computers` (ADR 0029) or `instances.capacity_items`
+ * (ADR 0032). Neither the worker nor the benchmarks use them: a worker image parses the job with the strict request
+ * schema of its own build, and both benchmarks merge `instances` into their own settings, rejecting keys they do not
+ * know, before replacing it with the instance file's `instance_config` (the capacities come from that file).
  */
 export function workerRequest(request: RunRequest): RunRequest {
   const copy = { ...request };
   delete copy.use_case;
   delete copy.computers;
+  if (copy.instances.capacity_items !== undefined) {
+    copy.instances = { ...copy.instances };
+    delete copy.instances.capacity_items;
+  }
   return copy;
 }
 
