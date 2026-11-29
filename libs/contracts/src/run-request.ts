@@ -10,19 +10,24 @@ import {
   unique,
 } from './common';
 import { computerIdSchema } from './computers';
-import { useCaseIdSchema, useCaseIssues } from './use-cases';
+import { MAX_ITEMS, USE_CASES, useCaseIdSchema, useCaseIssues } from './use-cases';
 
 const D = DEFAULT_INSTANCE_CONFIG;
-const itemCount = z.number().int().min(1).max(LIMITS.maxItems);
+/** Up to MAX_ITEMS; without a use case that sets the items, `runRequestSchema` holds them to LIMITS.maxItems (ADR 0032). */
+const itemCount = z.number().int().min(1).max(MAX_ITEMS);
 
-/** `instances` of a run request: every field optional, defaults = config_instances (PLAN §4, Q11). */
+/**
+ * `instances` of a run request: every field optional, defaults = config_instances (PLAN §4, Q11). Capacity: `capacity_ratio`
+ * (default) or `capacity_items`, the weight of that many average items (ADR 0032), never both.
+ */
 export const requestInstancesSchema = z
   .strictObject({
     count: z.number().int().min(1).max(LIMITS.maxInstances).default(D.count),
     min_items: itemCount.default(D.min_items),
     max_items: itemCount.default(D.max_items),
     max_coefficient: z.number().int().min(1).max(LIMITS.maxCoefficient).default(D.max_coefficient),
-    capacity_ratio: z.number().gt(0).lt(1).default(D.capacity_ratio),
+    capacity_ratio: z.number().gt(0).lt(1).optional(),
+    capacity_items: itemCount.optional(),
     correlation: z
       .strictObject({
         families: correlationSchema.shape.families.default([...D.correlation.families]),
@@ -31,7 +36,12 @@ export const requestInstancesSchema = z
       })
       .prefault({}),
   })
-  .refine((c) => c.min_items <= c.max_items, { message: 'min_items must not exceed max_items', path: ['min_items'] });
+  .refine((c) => c.min_items <= c.max_items, { message: 'min_items must not exceed max_items', path: ['min_items'] })
+  .refine((c) => c.capacity_ratio === undefined || c.capacity_items === undefined, {
+    message: 'give capacity_ratio or capacity_items, not both',
+    path: ['capacity_items'],
+  })
+  .transform((c) => (c.capacity_ratio === undefined && c.capacity_items === undefined ? { ...c, capacity_ratio: D.capacity_ratio } : c));
 
 /** Partial algorithm settings; the API checks the rest against that algorithm's `config` schema (ajv, PLAN §6). */
 export const requestAlgorithmConfigSchema = z.looseObject({
@@ -58,9 +68,27 @@ export const storedRunRequestSchema = z
     algorithms: z.array(algorithmIdSchema).min(1).refine(unique, 'algorithms must be unique').optional(),
     algorithm_config: z.record(algorithmIdSchema, requestAlgorithmConfigSchema).default({}),
   });
-/** A request as sent: the stored shape plus the use-case rules (stored runs may follow earlier rules). */
+/**
+ * A request as sent: the stored shape plus the use-case rules, its algorithm list, and LIMITS.maxItems where no use case
+ * sets the items (stored runs and worker jobs, which carry no use case, may follow earlier or other rules).
+ */
 export const runRequestSchema = storedRunRequestSchema.superRefine((r, ctx) => {
-    if (r.use_case) for (const issue of useCaseIssues(r.use_case, r.instances)) ctx.addIssue({ code: 'custom', ...issue });
+  const useCase = r.use_case ? USE_CASES[r.use_case] : undefined;
+  if (r.use_case) for (const issue of useCaseIssues(r.use_case, r.instances)) ctx.addIssue({ code: 'custom', ...issue });
+  if (!useCase?.rules.items) {
+    for (const key of ['min_items', 'max_items'] as const) {
+      if (r.instances[key] > LIMITS.maxItems) {
+        ctx.addIssue({ code: 'custom', path: ['instances', key], message: `at most ${LIMITS.maxItems} items without a use case that sets them` });
+      }
+    }
+  }
+  const allowed = useCase?.algorithms;
+  if (allowed) {
+    if (!r.algorithms) ctx.addIssue({ code: 'custom', path: ['algorithms'], message: `${r.use_case} runs list their algorithms among ${allowed.join(', ')}` });
+    for (const id of r.algorithms ?? []) {
+      if (!allowed.includes(id)) ctx.addIssue({ code: 'custom', path: ['algorithms'], message: `${r.use_case} does not offer ${id}` });
+    }
+  }
 });
 /** What clients send. */
 export type RunRequestInput = z.input<typeof runRequestSchema>;

@@ -1,5 +1,6 @@
 import { ACCOUNT_RULES, accountIssues, accountLevel, accountRulesSchema, runCost, weekEnd, weekOf } from './accounts';
 import { runRequestSchema } from './run-request';
+import { USE_CASES } from './use-cases';
 
 describe('account types (ADR 0028)', () => {
   it('takes the highest group, viewer without one', () => {
@@ -39,5 +40,11 @@ describe('account types (ADR 0028)', () => {
     expect(accountIssues(ACCOUNT_RULES.pro, runRequestSchema.parse({ environments: ['python'], instances: { count: 10, max_items: 50 } })).map((i) => i.path)).toEqual(['algorithms']);
     expect(accountIssues(ACCOUNT_RULES.administrator, big)).toEqual([]);
     expect(accountIssues(ACCOUNT_RULES.premium, big)).toEqual([]);
+  });
+
+  it('lets a use case set the item range for every account type (ADR 0032)', () => {
+    const cargo = runRequestSchema.parse({ use_case: 'cargo_loading', environments: ['python'], algorithms: ['dp', 'greedy'], instances: USE_CASES.cargo_loading.preset });
+    expect(cargo.instances.max_items).toBe(3000);
+    expect(accountIssues(ACCOUNT_RULES.pro, cargo)).toEqual([]);
   });
 });

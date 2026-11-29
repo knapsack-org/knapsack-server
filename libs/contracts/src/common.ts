@@ -58,18 +58,23 @@ export type Correlation = z.infer<typeof correlationSchema>;
 /**
  * Generator settings without the seed (`parameters.instances`). No request limits here: standalone CLI runs may exceed them.
  * `correlation` is optional: files written before it existed (2026-11-26) used DEFAULT_CORRELATION.
+ * Capacity: `capacity_ratio` × total weight, or the weight of `capacity_items` average items (ADR 0032); exactly one.
  */
-export const generatorConfigSchema = z.strictObject({
+const generatorFields = {
   count: positiveInt,
   min_items: positiveInt,
   max_items: positiveInt,
   max_coefficient: positiveInt,
-  capacity_ratio: z.number().gt(0).lt(1),
+  capacity_ratio: z.number().gt(0).lt(1).optional(),
+  capacity_items: positiveInt.optional(),
   correlation: correlationSchema.optional(),
-});
+};
+const oneCapacity = (c: { capacity_ratio?: number; capacity_items?: number }) => (c.capacity_ratio === undefined) !== (c.capacity_items === undefined);
+const oneCapacityError = { message: 'exactly one of capacity_ratio and capacity_items', path: ['capacity_ratio'] };
+export const generatorConfigSchema = z.strictObject(generatorFields).refine(oneCapacity, oneCapacityError);
 
 /** `instance_config` of raw, instance-set and run files: the seed plus the generator settings. */
-export const instanceConfigSchema = generatorConfigSchema.extend({ seed: z.number().int().min(0) });
+export const instanceConfigSchema = z.strictObject({ ...generatorFields, seed: z.number().int().min(0) }).refine(oneCapacity, oneCapacityError);
 export type InstanceConfig = z.infer<typeof instanceConfigSchema>;
 
 export const unique = <T>(values: readonly T[]) => new Set(values).size === values.length;

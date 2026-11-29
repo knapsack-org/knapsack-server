@@ -52,4 +52,16 @@ describe('instances', () => {
     expect(only(['strongly_correlated'], 0.1, 0.2).every((i) => i.family === 'strongly_correlated' && i.values.every((v, k) => v === i.weights[k] + 20))).toBe(true);
     expect(only(['weakly_correlated'], 0).every((i) => i.values.every((v, k) => v === i.weights[k]))).toBe(true);
   });
+
+  // ADR 0032: the capacity is the weight of capacity_items average items of each instance, the same ship for any n.
+  it('takes the capacity from capacity_items when given', () => {
+    const { capacity_ratio: _ratio, ...rest } = config;
+    const set = generateInstances({ ...rest, count: 3, min_items: 2001, max_items: 3000, max_coefficient: 305, capacity_items: 2000, correlation: { families: ['uncorrelated'], weak_noise_ratio: 0.1, strong_offset_ratio: 0.1 } });
+    expect(set.map((i) => i.n)).toEqual([2001, 2501, 3000]);
+    for (const i of set) {
+      const total = i.weights.reduce((a, b) => a + b, 0);
+      expect(i.capacity).toBe(Math.floor((2000 * total) / i.n));
+      expect(i.capacity).toBeLessThan(total);
+    }
+  });
 });
