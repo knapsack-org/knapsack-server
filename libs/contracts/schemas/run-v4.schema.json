@@ -86,13 +86,15 @@
     "generatorConfig": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["count", "min_items", "max_items", "max_coefficient", "capacity_ratio"],
+      "required": ["count", "min_items", "max_items", "max_coefficient"],
+      "oneOf": [{ "required": ["capacity_ratio"] }, { "required": ["capacity_items"] }],
       "properties": {
         "count": { "type": "integer", "minimum": 1 },
         "min_items": { "type": "integer", "minimum": 1 },
         "max_items": { "type": "integer", "minimum": 1 },
         "max_coefficient": { "type": "integer", "minimum": 1 },
         "capacity_ratio": { "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1 },
+        "capacity_items": { "type": "integer", "minimum": 1 },
         "correlation": { "$ref": "#/$defs/correlation" }
       }
     },
@@ -115,7 +117,8 @@
     "instanceConfig": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["seed", "count", "min_items", "max_items", "max_coefficient", "capacity_ratio"],
+      "required": ["seed", "count", "min_items", "max_items", "max_coefficient"],
+      "oneOf": [{ "required": ["capacity_ratio"] }, { "required": ["capacity_items"] }],
       "properties": {
         "seed": { "type": "integer", "minimum": 0 },
         "count": { "type": "integer", "minimum": 1 },
@@ -123,6 +126,7 @@
         "max_items": { "type": "integer", "minimum": 1 },
         "max_coefficient": { "type": "integer", "minimum": 1 },
         "capacity_ratio": { "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1 },
+        "capacity_items": { "type": "integer", "minimum": 1 },
         "correlation": { "$ref": "#/$defs/correlation" }
       }
     },

@@ -57,26 +57,53 @@ describe('RunRequest', () => {
   });
 
   it.each(USE_CASE_IDS)('accepts the preset of use case %s', (id) => {
-    const r = runRequestSchema.parse({ use_case: id, instances: USE_CASES[id].preset });
+    const r = runRequestSchema.parse({ use_case: id, instances: USE_CASES[id].preset, algorithms: USE_CASES[id].algorithms });
     expect(r.use_case).toBe(id);
     expect(r.instances).toEqual(USE_CASES[id].preset);
   });
 
   it.each([
     ['count out of range', { count: 60 }, ['instances', 'count']],
-    ['min_items out of range', { min_items: 1 }, ['instances', 'min_items']],
+    ['min_items out of range', { min_items: 2000 }, ['instances', 'min_items']],
     ['fixed coefficient changed', { max_coefficient: 900 }, ['instances', 'max_coefficient']],
     ['fixed families changed', { correlation: { ...USE_CASES.cargo_loading.preset.correlation, families: ['strongly_correlated'] } }, ['instances', 'correlation', 'families']],
-    ["another ship's capacity ratio", { max_items: 41 }, ['instances', 'capacity_ratio']],
+    ['a capacity ratio instead of the ship', { capacity_items: undefined, capacity_ratio: 0.75 }, ['instances', 'capacity_items']],
+    ['another ship size', { capacity_items: 2500 }, ['instances', 'capacity_items']],
+    ['both capacity rules', { capacity_ratio: 0.75 }, ['instances', 'capacity_items']],
   ])('rejects cargo_loading with %s, at the field', (_name, change, path) => {
-    const r = runRequestSchema.safeParse({ use_case: 'cargo_loading', instances: { ...USE_CASES.cargo_loading.preset, ...change } });
+    const instances = { ...USE_CASES.cargo_loading.preset, ...change };
+    const r = runRequestSchema.safeParse({ use_case: 'cargo_loading', instances, algorithms: USE_CASES.cargo_loading.algorithms });
     expect(r.success).toBe(false);
     expect(r.error?.issues.map((i) => i.path)).toEqual([path]);
   });
 
-  it.each([[8, 0.7], [9, 0.75], [40, 0.75], [41, 0.5], [194, 0.5]])('cargo_loading up to %i items takes capacity ratio %f', (max_items, capacity_ratio) => {
-    const instances = { ...USE_CASES.cargo_loading.preset, max_items, capacity_ratio };
-    expect(runRequestSchema.safeParse({ use_case: 'cargo_loading', instances }).success).toBe(true);
+  it('cargo_loading offers 2,001 to 3,000 containers to a ship of 2,000 (ADR 0032)', () => {
+    const { preset, algorithms } = USE_CASES.cargo_loading;
+    for (const [min_items, max_items] of [[2001, 2001], [2500, 3000]]) {
+      expect(runRequestSchema.safeParse({ use_case: 'cargo_loading', algorithms, instances: { ...preset, min_items, max_items } }).success).toBe(true);
+    }
+    expect(runRequestSchema.safeParse({ use_case: 'cargo_loading', algorithms, instances: { ...preset, max_items: 3001 } }).success).toBe(false);
+  });
+
+  it('holds requests without a use case to LIMITS.maxItems, but not stored requests', () => {
+    expect(runRequestSchema.safeParse({ instances: { max_items: 200 } }).success).toBe(true);
+    expect(runRequestSchema.safeParse({ instances: { max_items: 201 } }).error?.issues.map((i) => i.path)).toEqual([['instances', 'max_items']]);
+    // Worker jobs carry no use case (workerRequest), so they are parsed as stored requests.
+    expect(storedRunRequestSchema.safeParse({ instances: { min_items: 2001, max_items: 3000, capacity_items: 2000 } }).success).toBe(true);
+  });
+
+  it('keeps one capacity rule: capacity_ratio by default, or capacity_items', () => {
+    expect(runRequestSchema.parse({}).instances.capacity_ratio).toBe(0.5);
+    const r = runRequestSchema.parse({ instances: { capacity_items: 20 } });
+    expect(r.instances).not.toHaveProperty('capacity_ratio');
+    expect(r.instances.capacity_items).toBe(20);
+    expect(runRequestSchema.safeParse({ instances: { capacity_ratio: 0.5, capacity_items: 20 } }).success).toBe(false);
+  });
+
+  it('offers only the algorithms of the use case', () => {
+    const base = { use_case: 'cargo_loading', instances: USE_CASES.cargo_loading.preset };
+    expect(runRequestSchema.safeParse({ ...base, algorithms: ['dp', 'fptas'] }).error?.issues.map((i) => i.message)).toEqual(['cargo_loading does not offer fptas']);
+    expect(runRequestSchema.safeParse(base).error?.issues.map((i) => i.path)).toEqual([['algorithms']]);
   });
 
   it('reads a stored run that followed earlier use-case rules', () => {

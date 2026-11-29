@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { ENVIRONMENTS, LIMITS, type Environment } from './common';
 import type { RunRequest } from './run-request';
+import { USE_CASES } from './use-cases';
 
 /**
  * Account types (ADR 0028) = Cognito groups, highest first: a user in several groups gets the first one listed.
@@ -57,7 +58,9 @@ export function accountIssues(rules: AccountRules, request: RunRequest): { path:
   const issues: { path: string; message: string }[] = [];
   const { instances: i } = request;
   if (i.count > rules.maxInstances) issues.push({ path: 'instances.count', message: `at most ${rules.maxInstances} instances for this account` });
-  if (i.max_items > rules.maxItems) issues.push({ path: 'instances.max_items', message: `at most ${rules.maxItems} items for this account` });
+  // A use case that sets the item range sets it for every account type (ADR 0032).
+  const itemsSet = request.use_case !== undefined && USE_CASES[request.use_case].rules.items !== undefined;
+  if (!itemsSet && i.max_items > rules.maxItems) issues.push({ path: 'instances.max_items', message: `at most ${rules.maxItems} items for this account` });
   if (i.max_coefficient > rules.maxCoefficient) issues.push({ path: 'instances.max_coefficient', message: `at most ${rules.maxCoefficient} for this account` });
   for (const env of request.environments) {
     if (!rules.environments.includes(env as Environment)) issues.push({ path: 'environments', message: `${env} is not available for this account` });
