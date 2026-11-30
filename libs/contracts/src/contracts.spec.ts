@@ -92,6 +92,11 @@ describe('RunRequest', () => {
     expect(storedRunRequestSchema.safeParse({ instances: { min_items: 2001, max_items: 3000, capacity_items: 2000 } }).success).toBe(true);
   });
 
+  it('accepts up to 1,000 simulations; the default stays 100 (ADR 0033)', () => {
+    expect(runRequestSchema.parse({ instances: { count: 1000 } }).instances.count).toBe(1000);
+    expect(runRequestSchema.parse({}).instances.count).toBe(100);
+  });
+
   it('keeps one capacity rule: capacity_ratio by default, or capacity_items', () => {
     expect(runRequestSchema.parse({}).instances.capacity_ratio).toBe(0.5);
     const r = runRequestSchema.parse({ instances: { capacity_items: 20 } });
@@ -125,7 +130,7 @@ describe('RunRequest', () => {
   });
 
   it.each([
-    ['count > 100', { instances: { count: 101 } }],
+    ['count > 1000', { instances: { count: 1001 } }],
     ['unknown use case', { use_case: 'space_mission' }],
     ['max_items > 200', { instances: { max_items: 201 } }],
     ['min_items > max_items', { instances: { min_items: 30, max_items: 20 } }],
@@ -178,6 +183,9 @@ describe('worker contracts', () => {
   it('parses a job with a null task token (local run)', () => {
     const job = { runId: RUN_ID, env: 'matlab', request: runRequestSchema.parse({}), instancesKey: s3Keys.instanceSet(HASH), processes: null, taskToken: null, table: 'knapsack', bucket: 'knapsack-runs' };
     expect(workerJobSchema.parse(job)).toEqual(job);
+    // ADR 0033: the worker agent reads its job with this schema, so images built before it refuse more than 100.
+    const big = { ...job, request: { ...job.request, instances: { ...job.request.instances, count: 1000 } } };
+    expect(workerJobSchema.parse(big).request.instances.count).toBe(1000);
   });
 
   it('round-trips progress lines and ignores everything else', () => {
