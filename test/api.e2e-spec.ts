@@ -62,7 +62,7 @@ describe('access', () => {
 
 describe('validation', () => {
   it.each([
-    ['zod limits', { instances: { count: 101 } }, 'instances.count'],
+    ['zod limits', { instances: { count: 1001 } }, 'instances.count'],
     ['unknown algorithm', { algorithms: ['nope'] }, 'algorithms'],
     ['config schema (ajv)', { algorithm_config: { dp: { repeats: 2, extra: 1 } } }, 'algorithm_config.dp'],
   ])('rejects %s with 400 invalid-request', async (_name, body, path) => {
@@ -324,10 +324,10 @@ describe('account types and credits (ADR 0028)', () => {
     const tooMuch = await http()
       .post(`${API}/runs`)
       .set(as(pro))
-      .send({ environments: ['matlab', 'python'], instances: { count: 60, max_items: 150 } })
+      .send({ environments: ['matlab', 'python'], computers: { matlab: 'c7g.xlarge-spot', python: 'c7g.4xlarge-spot' }, instances: { count: 101, max_items: 150 } })
       .expect(400);
     expect(tooMuch.body.type).toBe(PROBLEM_TYPES.configNotAllowed);
-    expect(tooMuch.body.errors.map((e: { path: string }) => e.path).sort()).toEqual(['algorithms', 'environments', 'instances.count', 'instances.max_items']);
+    expect(tooMuch.body.errors.map((e: { path: string }) => e.path).sort()).toEqual(['algorithms', 'computers.python', 'instances.count', 'instances.max_items']);
   });
 
   it('charges a pro run on the week, refuses one beyond what is left, refunds a failed run', async () => {

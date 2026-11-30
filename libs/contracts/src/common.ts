@@ -8,9 +8,13 @@ export type Environment = z.infer<typeof environmentSchema>;
 export const PROJECTS = { matlab: 'knapsack-benchmark-matlab', python: 'knapsack-benchmark-python' } as const satisfies Record<Environment, string>;
 export const projectSchema = z.enum([PROJECTS.matlab, PROJECTS.python]);
 
-/** Run limits (Q11). `maxCoefficient` bounds the dp table (n × C cells), see decisions D3. */
+/**
+ * Run limits (Q11). `maxInstances` is the most any account may be given (ADR 0033); what each one may ask is in
+ * `ACCOUNT_RULES`. The worker images bundle this limit: raise it only together with new images. `maxCoefficient`
+ * bounds the dp table (n × C cells), see decisions D3.
+ */
 export const LIMITS = {
-  maxInstances: 100,
+  maxInstances: 1000,
   maxItems: 200,
   maxRepeats: 5,
   maxCoefficient: 1000,

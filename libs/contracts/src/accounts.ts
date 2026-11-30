@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ENVIRONMENTS, LIMITS, type Environment } from './common';
+import { COMPUTER_IDS, computerIdSchema, DEFAULT_COMPUTER } from './computers';
 import type { RunRequest } from './run-request';
 import { USE_CASES } from './use-cases';
 
@@ -24,14 +25,17 @@ export const accountRulesSchema = z.strictObject({
   /** Algorithms this type may not select (the reference `dp` always runs). */
   blockedAlgorithms: z.array(z.string()),
   environments: z.array(z.enum(ENVIRONMENTS)).min(1),
+  /** Worker computers this type may ask for (ADR 0033), always with the one a run without a choice gets. */
+  computers: z.array(computerIdSchema).refine((ids) => ids.includes(DEFAULT_COMPUTER), 'must include the default computer'),
 });
 export type AccountRules = z.infer<typeof accountRulesSchema>;
 
-// First values (user, 2026-11-27: arbitrary, tuned later). Changing one = commit + deploy of the server and Knapview.
+// Changing a value = commit + deploy of the server (and of Knapview when it mirrors it). ADR 0033: premium and
+// administrator stay at 100 simulations, not LIMITS.maxInstances, until the AWS test runs (gate G1) pass.
 export const ACCOUNT_RULES: Record<AccountType, AccountRules> = {
-  administrator: { weeklyCredits: null, maxInstances: LIMITS.maxInstances, maxItems: LIMITS.maxItems, maxCoefficient: LIMITS.maxCoefficient, blockedAlgorithms: [], environments: [...ENVIRONMENTS] },
-  premium: { weeklyCredits: 2000, maxInstances: LIMITS.maxInstances, maxItems: LIMITS.maxItems, maxCoefficient: LIMITS.maxCoefficient, blockedAlgorithms: [], environments: [...ENVIRONMENTS] },
-  pro: { weeklyCredits: 500, maxInstances: 50, maxItems: 100, maxCoefficient: LIMITS.maxCoefficient, blockedAlgorithms: ['ising', 'qc'], environments: ['python'] },
+  administrator: { weeklyCredits: null, maxInstances: 100, maxItems: LIMITS.maxItems, maxCoefficient: LIMITS.maxCoefficient, blockedAlgorithms: [], environments: [...ENVIRONMENTS], computers: [...COMPUTER_IDS] },
+  premium: { weeklyCredits: 2000, maxInstances: 100, maxItems: LIMITS.maxItems, maxCoefficient: LIMITS.maxCoefficient, blockedAlgorithms: [], environments: [...ENVIRONMENTS], computers: [...COMPUTER_IDS] },
+  pro: { weeklyCredits: 500, maxInstances: 100, maxItems: 100, maxCoefficient: LIMITS.maxCoefficient, blockedAlgorithms: ['ising', 'qc'], environments: [...ENVIRONMENTS], computers: [DEFAULT_COMPUTER] },
 };
 
 /** The highest account type among `groups`, or `viewer`. */
@@ -64,6 +68,9 @@ export function accountIssues(rules: AccountRules, request: RunRequest): { path:
   if (i.max_coefficient > rules.maxCoefficient) issues.push({ path: 'instances.max_coefficient', message: `at most ${rules.maxCoefficient} for this account` });
   for (const env of request.environments) {
     if (!rules.environments.includes(env as Environment)) issues.push({ path: 'environments', message: `${env} is not available for this account` });
+  }
+  for (const [env, id] of Object.entries(request.computers ?? {})) {
+    if (!rules.computers.includes(id)) issues.push({ path: `computers.${env}`, message: `${id} is not available for this account` });
   }
   if (rules.blockedAlgorithms.length) {
     // No list = every catalog algorithm, blocked ones included.

@@ -1,4 +1,5 @@
 import { ACCOUNT_RULES, accountIssues, accountLevel, accountRulesSchema, runCost, weekEnd, weekOf } from './accounts';
+import { COMPUTER_IDS, DEFAULT_COMPUTER } from './computers';
 import { runRequestSchema } from './run-request';
 import { USE_CASES } from './use-cases';
 
@@ -32,14 +33,36 @@ describe('account types (ADR 0028)', () => {
   });
 
   it('lists each breach of the rules, never clamps', () => {
-    const ok = runRequestSchema.parse({ environments: ['python'], algorithms: ['dp', 'greedy'], instances: { count: 50, max_items: 100 } });
+    const ok = runRequestSchema.parse({ environments: ['python'], algorithms: ['dp', 'greedy'], instances: { count: 100, max_items: 100 } });
     expect(accountIssues(ACCOUNT_RULES.pro, ok)).toEqual([]);
-    const big = runRequestSchema.parse({ algorithms: ['dp', 'ising', 'qc'], instances: { count: 51, max_items: 101 } });
-    expect(accountIssues(ACCOUNT_RULES.pro, big).map((i) => i.path)).toEqual(['instances.count', 'instances.max_items', 'environments', 'algorithms', 'algorithms']);
+    const big = runRequestSchema.parse({ algorithms: ['dp', 'ising', 'qc'], instances: { count: 100, max_items: 101 } });
+    expect(accountIssues(ACCOUNT_RULES.pro, big).map((i) => i.path)).toEqual(['instances.max_items', 'algorithms', 'algorithms']);
     // No list = every algorithm, the blocked ones included.
     expect(accountIssues(ACCOUNT_RULES.pro, runRequestSchema.parse({ environments: ['python'], instances: { count: 10, max_items: 50 } })).map((i) => i.path)).toEqual(['algorithms']);
     expect(accountIssues(ACCOUNT_RULES.administrator, big)).toEqual([]);
     expect(accountIssues(ACCOUNT_RULES.premium, big)).toEqual([]);
+  });
+
+  it.each(['pro', 'premium', 'administrator'] as const)('%s: 100 simulations, no more until gate G1 passes (ADR 0033)', (type) => {
+    const paths = (count: number) => accountIssues(ACCOUNT_RULES[type], runRequestSchema.parse({ algorithms: ['dp', 'greedy'], instances: { count } })).map((i) => i.path);
+    expect(paths(100)).toEqual([]);
+    expect(paths(101)).toEqual(['instances.count']);
+    expect(paths(1000)).toEqual(['instances.count']);
+  });
+
+  it('limits the computers: pro has the default one only, in both environments', () => {
+    const request = (computers?: object) => runRequestSchema.parse({ algorithms: ['dp', 'greedy'], instances: { count: 10 }, ...(computers && { computers }) });
+    expect(request().environments).toEqual(['matlab', 'python']);
+    for (const ok of [undefined, { matlab: DEFAULT_COMPUTER }, { matlab: DEFAULT_COMPUTER, python: DEFAULT_COMPUTER }]) {
+      expect(accountIssues(ACCOUNT_RULES.pro, request(ok))).toEqual([]);
+    }
+    for (const id of COMPUTER_IDS.filter((c) => c !== DEFAULT_COMPUTER)) {
+      expect(accountIssues(ACCOUNT_RULES.pro, request({ python: id })).map((i) => i.path)).toEqual(['computers.python']);
+      // Also for an environment the run leaves out: the request still asks for it.
+      expect(accountIssues(ACCOUNT_RULES.pro, { ...request({ matlab: id }), environments: ['python'] }).map((i) => i.path)).toEqual(['computers.matlab']);
+      for (const type of ['premium', 'administrator'] as const) expect(accountIssues(ACCOUNT_RULES[type], request({ matlab: id, python: id }))).toEqual([]);
+    }
+    expect(accountRulesSchema.safeParse({ ...ACCOUNT_RULES.pro, computers: ['c7g.4xlarge-spot'] }).success).toBe(false);
   });
 
   it('lets a use case set the item range for every account type (ADR 0032)', () => {
