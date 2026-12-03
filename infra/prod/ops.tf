@@ -54,7 +54,7 @@ resource "aws_cognito_user_pool_client" "knapview" {
   allowed_oauth_flows                  = ["code"]
   allowed_oauth_scopes                 = ["openid", "email", "profile"]
   supported_identity_providers         = ["COGNITO"]
-  callback_urls                        = ["https://${var.site_host}/dataset/run/", "https://${var.site_host}/simulation/"]
+  callback_urls                        = ["https://${var.site_host}/simulation/run/", "https://${var.site_host}/dataset/run/"] # /dataset/run/: sign-ins begun before the 2026-12-03 rename
   logout_urls                          = ["https://${var.site_host}/"]
   explicit_auth_flows                  = ["ALLOW_REFRESH_TOKEN_AUTH", "ALLOW_USER_SRP_AUTH"]
   prevent_user_existence_errors        = "ENABLED"
