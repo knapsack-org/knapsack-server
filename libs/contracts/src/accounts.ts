@@ -30,12 +30,12 @@ export const accountRulesSchema = z.strictObject({
 });
 export type AccountRules = z.infer<typeof accountRulesSchema>;
 
-// Changing a value = commit + deploy of the server (and of Knapview when it mirrors it). ADR 0033: premium and
-// administrator stay at 100 simulations, not LIMITS.maxInstances, until the AWS test runs (gate G1) pass.
+// Changing a value = commit + deploy of the server (and of Knapview when it mirrors it). ADR 0033 (user, 2026-12-03):
+// premium and administrator run at most 100 simulations, pro 50; LIMITS.maxInstances stays the images' limit.
 export const ACCOUNT_RULES: Record<AccountType, AccountRules> = {
   administrator: { weeklyCredits: null, maxInstances: 100, maxItems: LIMITS.maxItems, maxCoefficient: LIMITS.maxCoefficient, blockedAlgorithms: [], environments: [...ENVIRONMENTS], computers: [...COMPUTER_IDS] },
   premium: { weeklyCredits: 2000, maxInstances: 100, maxItems: LIMITS.maxItems, maxCoefficient: LIMITS.maxCoefficient, blockedAlgorithms: [], environments: [...ENVIRONMENTS], computers: [...COMPUTER_IDS] },
-  pro: { weeklyCredits: 500, maxInstances: 100, maxItems: 100, maxCoefficient: LIMITS.maxCoefficient, blockedAlgorithms: ['ising', 'qc'], environments: [...ENVIRONMENTS], computers: [DEFAULT_COMPUTER] },
+  pro: { weeklyCredits: 500, maxInstances: 50, maxItems: 100, maxCoefficient: LIMITS.maxCoefficient, blockedAlgorithms: ['ising', 'qc'], environments: [...ENVIRONMENTS], computers: [DEFAULT_COMPUTER] },
 };
 
 /** The highest account type among `groups`, or `viewer`. */

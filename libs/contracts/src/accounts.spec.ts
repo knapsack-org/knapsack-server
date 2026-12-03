@@ -33,20 +33,20 @@ describe('account types (ADR 0028)', () => {
   });
 
   it('lists each breach of the rules, never clamps', () => {
-    const ok = runRequestSchema.parse({ environments: ['python'], algorithms: ['dp', 'greedy'], instances: { count: 100, max_items: 100 } });
+    const ok = runRequestSchema.parse({ environments: ['python'], algorithms: ['dp', 'greedy'], instances: { count: 50, max_items: 100 } });
     expect(accountIssues(ACCOUNT_RULES.pro, ok)).toEqual([]);
     const big = runRequestSchema.parse({ algorithms: ['dp', 'ising', 'qc'], instances: { count: 100, max_items: 101 } });
-    expect(accountIssues(ACCOUNT_RULES.pro, big).map((i) => i.path)).toEqual(['instances.max_items', 'algorithms', 'algorithms']);
+    expect(accountIssues(ACCOUNT_RULES.pro, big).map((i) => i.path)).toEqual(['instances.count', 'instances.max_items', 'algorithms', 'algorithms']);
     // No list = every algorithm, the blocked ones included.
     expect(accountIssues(ACCOUNT_RULES.pro, runRequestSchema.parse({ environments: ['python'], instances: { count: 10, max_items: 50 } })).map((i) => i.path)).toEqual(['algorithms']);
     expect(accountIssues(ACCOUNT_RULES.administrator, big)).toEqual([]);
     expect(accountIssues(ACCOUNT_RULES.premium, big)).toEqual([]);
   });
 
-  it.each(['pro', 'premium', 'administrator'] as const)('%s: 100 simulations, no more until gate G1 passes (ADR 0033)', (type) => {
+  it.each([['pro', 50], ['premium', 100], ['administrator', 100]] as const)('%s: at most %i simulations (ADR 0033)', (type, max) => {
     const paths = (count: number) => accountIssues(ACCOUNT_RULES[type], runRequestSchema.parse({ algorithms: ['dp', 'greedy'], instances: { count } })).map((i) => i.path);
-    expect(paths(100)).toEqual([]);
-    expect(paths(101)).toEqual(['instances.count']);
+    expect(paths(max)).toEqual([]);
+    expect(paths(max + 1)).toEqual(['instances.count']);
     expect(paths(1000)).toEqual(['instances.count']);
   });
 
