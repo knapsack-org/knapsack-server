@@ -63,7 +63,8 @@ describe('RunRequest', () => {
   });
 
   it.each([
-    ['count out of range', { count: 60 }, ['instances', 'count']],
+    ['count below the range', { count: 9 }, ['instances', 'count']],
+    ['count above the range', { count: 101 }, ['instances', 'count']],
     ['min_items out of range', { min_items: 2000 }, ['instances', 'min_items']],
     ['fixed coefficient changed', { max_coefficient: 900 }, ['instances', 'max_coefficient']],
     ['fixed families changed', { correlation: { ...USE_CASES.cargo_loading.preset.correlation, families: ['strongly_correlated'] } }, ['instances', 'correlation', 'families']],
@@ -83,6 +84,9 @@ describe('RunRequest', () => {
       expect(runRequestSchema.safeParse({ use_case: 'cargo_loading', algorithms, instances: { ...preset, min_items, max_items } }).success).toBe(true);
     }
     expect(runRequestSchema.safeParse({ use_case: 'cargo_loading', algorithms, instances: { ...preset, max_items: 3001 } }).success).toBe(false);
+    // S3 (G2 passed 2026-12-03): 10 to 100 simulations, preset 10.
+    expect(preset.count).toBe(10);
+    for (const count of [10, 100]) expect(runRequestSchema.safeParse({ use_case: 'cargo_loading', algorithms, instances: { ...preset, count } }).success).toBe(true);
   });
 
   it('holds requests without a use case to LIMITS.maxItems, but not stored requests', () => {
