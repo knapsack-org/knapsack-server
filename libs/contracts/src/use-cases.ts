@@ -41,17 +41,15 @@ export interface UseCase {
 // Units (Knapview texts and documentation/functional/parameters.md): weights and values are 1..max_coefficient integers,
 // so each story names what one unit is.
 export const USE_CASES: Record<UseCaseId, UseCase> = {
-  // ADR 0032: one Panamax. 1 item = one 40 ft container, 1 weight unit = 100 kg (305 = 30.5 t, the box limit); the ship
-  // takes the weight of 2,000 average containers (about 4,000 TEU) and 2,001 to 3,000 wait, so some always stay behind.
-  // Freight is priced per box, so uncorrelated. `algorithms`: those whose runs fit envTimeoutSeconds in both benchmarks,
-  // measured 2026-11-29 on one 3,000-item instance (Octave: dp 86 s with its 5 repeats, sa 262 s; qubo, qubo_b, qc, ising
-  // and fptas over 400 s or out of memory), see documentation/functional/parameters.md#cargo-loading-algorithms.
-  // count 10–100: gate G2 (100 runs of 3,000 items) passed on AWS on 2026-12-03 (ADR 0033); preset 10, a Settings choice.
+  // ADR 0035 (amends 0032): one Panamax. 1 item = one 40 ft container, 1 weight unit = 100 kg; weights 1..59 average
+  // 30 = 3,000 kg, the standard container. The ship takes the weight of 50 average containers (about 150 t) and 80 to
+  // 100 wait, so some always stay behind. Freight is priced per box, so uncorrelated. At 80 to 100 items every algorithm
+  // finishes in time, so no algorithm list (ADR 0032 cut it to five for 2,001 to 3,000 items).
+  // count 10–100: gate G2 passed on AWS on 2026-12-03 (ADR 0033); preset 10, a Settings choice.
   cargo_loading: {
-    rules: { count: { min: 10, max: 100 }, items: { min: 2001, max: 3000 }, max_coefficient: { value: 305 }, capacity_items: { value: 2000 } },
+    rules: { count: { min: 10, max: 100 }, items: { min: 80, max: 100 }, max_coefficient: { value: 59 }, capacity_items: { value: 50 } },
     families: ['uncorrelated'],
-    algorithms: ['bnb', 'dp', 'ga', 'greedy', 'ilp'],
-    preset: { count: 10, min_items: 2001, max_items: 3000, max_coefficient: 305, capacity_items: 2000, correlation: { families: ['uncorrelated'], weak_noise_ratio: 0.1, strong_offset_ratio: 0.1 } },
+    preset: { count: 10, min_items: 80, max_items: 100, max_coefficient: 59, capacity_items: 50, correlation: { families: ['uncorrelated'], weak_noise_ratio: 0.1, strong_offset_ratio: 0.1 } },
   },
   // 1 weight unit = 1 cm (pieces up to 2 m), 1 value unit = 2 €; price = length + a fixed cutting fee (offset);
   // n 6–30 at ratio 0.4 gives a bar of about 2.4–12 m.
@@ -62,8 +60,11 @@ export const USE_CASES: Record<UseCaseId, UseCase> = {
   },
 };
 
-/** The most items a request may ask for: `LIMITS.maxItems`, or more where a use case sets its own range (ADR 0032). */
-export const MAX_ITEMS = Math.max(LIMITS.maxItems, ...Object.values(USE_CASES).map((u) => (u.rules.items && 'max' in u.rules.items ? u.rules.items.max : 0)));
+/**
+ * The most items a request may hold: `LIMITS.maxItems`, more where a use case sets its own range, and at least 3,000 so
+ * the cargo runs stored under ADR 0032 (2,001 to 3,000 items) still parse.
+ */
+export const MAX_ITEMS = Math.max(LIMITS.maxItems, 3000, ...Object.values(USE_CASES).map((u) => (u.rules.items && 'max' in u.rules.items ? u.rules.items.max : 0)));
 
 type Settings = UseCase['preset'];
 

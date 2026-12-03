@@ -65,11 +65,11 @@ describe('RunRequest', () => {
   it.each([
     ['count below the range', { count: 9 }, ['instances', 'count']],
     ['count above the range', { count: 101 }, ['instances', 'count']],
-    ['min_items out of range', { min_items: 2000 }, ['instances', 'min_items']],
-    ['fixed coefficient changed', { max_coefficient: 900 }, ['instances', 'max_coefficient']],
+    ['min_items out of range', { min_items: 79 }, ['instances', 'min_items']],
+    ['fixed coefficient changed', { max_coefficient: 305 }, ['instances', 'max_coefficient']],
     ['fixed families changed', { correlation: { ...USE_CASES.cargo_loading.preset.correlation, families: ['strongly_correlated'] } }, ['instances', 'correlation', 'families']],
     ['a capacity ratio instead of the ship', { capacity_items: undefined, capacity_ratio: 0.75 }, ['instances', 'capacity_items']],
-    ['another ship size', { capacity_items: 2500 }, ['instances', 'capacity_items']],
+    ['another ship size', { capacity_items: 2000 }, ['instances', 'capacity_items']],
     ['both capacity rules', { capacity_ratio: 0.75 }, ['instances', 'capacity_items']],
   ])('rejects cargo_loading with %s, at the field', (_name, change, path) => {
     const instances = { ...USE_CASES.cargo_loading.preset, ...change };
@@ -78,12 +78,14 @@ describe('RunRequest', () => {
     expect(r.error?.issues.map((i) => i.path)).toEqual([path]);
   });
 
-  it('cargo_loading offers 2,001 to 3,000 containers to a ship of 2,000 (ADR 0032)', () => {
+  it('cargo_loading offers 80 to 100 containers of 3 t on average to a ship of 50 (ADR 0035)', () => {
     const { preset, algorithms } = USE_CASES.cargo_loading;
-    for (const [min_items, max_items] of [[2001, 2001], [2500, 3000]]) {
+    expect((1 + preset.max_coefficient) / 2).toBe(30); // mean weight in 100 kg units = 3,000 kg
+    expect(preset.capacity_items).toBe(50);
+    for (const [min_items, max_items] of [[80, 80], [90, 100]]) {
       expect(runRequestSchema.safeParse({ use_case: 'cargo_loading', algorithms, instances: { ...preset, min_items, max_items } }).success).toBe(true);
     }
-    expect(runRequestSchema.safeParse({ use_case: 'cargo_loading', algorithms, instances: { ...preset, max_items: 3001 } }).success).toBe(false);
+    expect(runRequestSchema.safeParse({ use_case: 'cargo_loading', algorithms, instances: { ...preset, max_items: 101 } }).success).toBe(false);
     // S3 (G2 passed 2026-12-03): 10 to 100 simulations, preset 10.
     expect(preset.count).toBe(10);
     for (const count of [10, 100]) expect(runRequestSchema.safeParse({ use_case: 'cargo_loading', algorithms, instances: { ...preset, count } }).success).toBe(true);
@@ -110,9 +112,20 @@ describe('RunRequest', () => {
   });
 
   it('offers only the algorithms of the use case', () => {
+    const base = { use_case: 'cutting_stock', instances: USE_CASES.cutting_stock.preset };
+    USE_CASES.cutting_stock.algorithms = ['dp', 'greedy']; // no use case has a list since ADR 0035
+    try {
+      expect(runRequestSchema.safeParse({ ...base, algorithms: ['dp', 'fptas'] }).error?.issues.map((i) => i.message)).toEqual(['cutting_stock does not offer fptas']);
+      expect(runRequestSchema.safeParse(base).error?.issues.map((i) => i.path)).toEqual([['algorithms']]);
+    } finally {
+      delete USE_CASES.cutting_stock.algorithms;
+    }
+  });
+
+  it('cargo_loading offers every algorithm (ADR 0035)', () => {
     const base = { use_case: 'cargo_loading', instances: USE_CASES.cargo_loading.preset };
-    expect(runRequestSchema.safeParse({ ...base, algorithms: ['dp', 'fptas'] }).error?.issues.map((i) => i.message)).toEqual(['cargo_loading does not offer fptas']);
-    expect(runRequestSchema.safeParse(base).error?.issues.map((i) => i.path)).toEqual([['algorithms']]);
+    expect(runRequestSchema.safeParse(base).success).toBe(true);
+    expect(runRequestSchema.safeParse({ ...base, algorithms: ['dp', 'fptas', 'qubo', 'ising', 'sa'] }).success).toBe(true);
   });
 
   it('reads a stored run that followed earlier use-case rules', () => {
