@@ -46,11 +46,12 @@ export const USE_CASES: Record<UseCaseId, UseCase> = {
   // Freight is priced per box, so uncorrelated. `algorithms`: those whose runs fit envTimeoutSeconds in both benchmarks,
   // measured 2026-11-29 on one 3,000-item instance (Octave: dp 86 s with its 5 repeats, sa 262 s; qubo, qubo_b, qc, ising
   // and fptas over 400 s or out of memory), see documentation/functional/parameters.md#cargo-loading-algorithms.
+  // count 10–100: gate G2 (100 runs of 3,000 items) passed on AWS on 2026-12-03 (ADR 0033); preset 10, a Settings choice.
   cargo_loading: {
-    rules: { count: { min: 10, max: 50 }, items: { min: 2001, max: 3000 }, max_coefficient: { value: 305 }, capacity_items: { value: 2000 } },
+    rules: { count: { min: 10, max: 100 }, items: { min: 2001, max: 3000 }, max_coefficient: { value: 305 }, capacity_items: { value: 2000 } },
     families: ['uncorrelated'],
     algorithms: ['bnb', 'dp', 'ga', 'greedy', 'ilp'],
-    preset: { count: 20, min_items: 2001, max_items: 3000, max_coefficient: 305, capacity_items: 2000, correlation: { families: ['uncorrelated'], weak_noise_ratio: 0.1, strong_offset_ratio: 0.1 } },
+    preset: { count: 10, min_items: 2001, max_items: 3000, max_coefficient: 305, capacity_items: 2000, correlation: { families: ['uncorrelated'], weak_noise_ratio: 0.1, strong_offset_ratio: 0.1 } },
   },
   // 1 weight unit = 1 cm (pieces up to 2 m), 1 value unit = 2 €; price = length + a fixed cutting fee (offset);
   // n 6–30 at ratio 0.4 gives a bar of about 2.4–12 m.
