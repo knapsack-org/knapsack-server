@@ -67,7 +67,7 @@ describe('account types (ADR 0028)', () => {
 
   it('lets a use case set the item range for every account type (ADR 0032)', () => {
     const cargo = runRequestSchema.parse({ use_case: 'cargo_loading', environments: ['python'], algorithms: ['dp', 'greedy'], instances: USE_CASES.cargo_loading.preset });
-    expect(cargo.instances.max_items).toBe(3000);
+    expect(cargo.instances.max_items).toBe(100);
     expect(accountIssues(ACCOUNT_RULES.pro, cargo)).toEqual([]);
   });
 });

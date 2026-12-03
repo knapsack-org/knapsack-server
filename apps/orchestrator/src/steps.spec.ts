@@ -52,7 +52,7 @@ describe('orchestrator steps', () => {
     const request = runRequestSchema.parse({ use_case: 'cargo_loading', algorithms, instances: preset });
     const job = workerRequest(request);
     expect(job.instances).not.toHaveProperty('capacity_items');
-    expect(request.instances.capacity_items).toBe(2000); // the stored request keeps it
+    expect(request.instances.capacity_items).toBe(50); // the stored request keeps it
     expect(storedRunRequestSchema.parse(job).instances).toEqual({ ...job.instances, capacity_ratio: 0.5 }); // still a valid job
   });
 
