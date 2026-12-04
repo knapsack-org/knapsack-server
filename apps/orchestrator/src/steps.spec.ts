@@ -1,6 +1,6 @@
 import { runRequestSchema, storedRunRequestSchema, USE_CASES, type Run } from '@ks/contracts';
 import type { LaunchRequest } from './launchers';
-import { cancel, fail, NotCancellableError, startNext, startWorker, workerRequest, type Deps } from './steps';
+import { cancel, fail, failOrphanedRuns, NotCancellableError, startNext, startWorker, workerRequest, type Deps } from './steps';
 
 const run = (status: Run['status']): Run => ({
   runId: '01JDZ8K6Q4N2M3P5R7S9T1V3W5',
@@ -107,5 +107,53 @@ describe('orchestrator steps', () => {
     (broken.d.starter.start as jest.Mock).mockRejectedValue(new Error('throttled'));
     await startNext(broken.d);
     expect(broken.stored()).toMatchObject({ status: 'failed', error: { code: 'StartFailed', message: 'throttled' } });
+  });
+
+  it('failOrphanedRuns (local API start): fails runs past the queue and the lock holder, leaves waiting runs, starts the next', async () => {
+    const runs = new Map<string, Run>(
+      (
+        [
+          ['starting', 'starting'],
+          ['running', 'running'],
+          ['waiting', 'queued'],
+          ['claimed', 'queued'], // holds the lock: claimed, then the process died before Prepare
+        ] as const
+      ).map(([id, status]) => [id, { ...run(status), runId: id }]),
+    );
+    let lock: string | undefined = 'claimed';
+    const repo = {
+      activeRunIds: jest.fn(async () => ['starting', 'running', 'gone']),
+      activeRunId: jest.fn(async () => lock),
+      get: jest.fn(async (id: string) => runs.get(id)),
+      update: jest.fn(async (id: string, change: (r: Run) => Run | undefined) => {
+        const current = runs.get(id);
+        const next = current && change(structuredClone(current));
+        if (next) runs.set(id, next);
+        return next ?? current;
+      }),
+      releaseLock: jest.fn(async (id: string) => (lock === id ? ((lock = undefined), true) : false)),
+      claimNext: jest.fn(async () => undefined),
+      runsEnabled: jest.fn(async () => true),
+      dequeue: jest.fn(async () => undefined),
+    };
+    const d = { repo, launcher: { stop: jest.fn(async () => 0) }, log: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } } as unknown as Deps;
+
+    expect((await failOrphanedRuns(d)).sort()).toEqual(['claimed', 'running', 'starting']);
+    expect([...runs].map(([id, r]) => [id, r.status, r.error?.code])).toEqual([
+      ['starting', 'failed', 'Orphaned'],
+      ['running', 'failed', 'Orphaned'],
+      ['waiting', 'queued', undefined],
+      ['claimed', 'failed', 'Orphaned'],
+    ]);
+    expect(repo.dequeue).toHaveBeenCalledTimes(1); // the claimed run only
+    expect(d.launcher.stop).toHaveBeenCalledWith('starting');
+    expect(lock).toBeUndefined();
+    expect(repo.claimNext).toHaveBeenCalled(); // the waiting run can start now
+
+    // a restart with nothing left active touches no run
+    repo.update.mockClear();
+    repo.activeRunIds.mockResolvedValue([]);
+    expect(await failOrphanedRuns(d)).toEqual([]);
+    expect(repo.update).not.toHaveBeenCalled();
   });
 });

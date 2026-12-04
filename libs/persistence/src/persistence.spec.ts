@@ -1,5 +1,8 @@
+import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
+import { DynamoDBDocumentClient, QueryCommand } from '@aws-sdk/lib-dynamodb';
+import { mockClient } from 'aws-sdk-client-mock';
 import { runRequestSchema, type Run } from '@ks/contracts';
-import { listEntry, RunStatusReader, sseFrame } from '.';
+import { listEntry, RunRepository, RunStatusReader, sseFrame } from '.';
 
 const T0 = '2026-11-20T12:00:00.000Z';
 const run = (version: number, status: Run['status']): Run => ({
@@ -64,5 +67,21 @@ describe('RunStatusReader', () => {
     expect(chunks).toEqual([]);
     await new RunStatusReader({ get: async () => undefined }).stream('x', (c) => chunks.push(c));
     expect(chunks).toEqual([]);
+  });
+});
+
+describe('RunRepository.activeRunIds', () => {
+  it('pages through the list rows and asks only for runs past the queue that have not ended', async () => {
+    const doc = mockClient(DynamoDBDocumentClient);
+    doc
+      .on(QueryCommand)
+      .resolvesOnce({ Items: [{ runId: 'a' }], LastEvaluatedKey: { PK: 'RUNS', SK: 'x' } })
+      .resolvesOnce({ Items: [{ runId: 'b' }] });
+    const repo = new RunRepository(DynamoDBDocumentClient.from(new DynamoDBClient({ region: 'eu-west-3' })), 't');
+    expect(await repo.activeRunIds()).toEqual(['a', 'b']);
+    const [first, second] = doc.commandCalls(QueryCommand).map((c) => c.args[0].input);
+    expect(Object.entries(first.ExpressionAttributeValues ?? {}).filter(([k]) => k !== ':pk').map(([, v]) => v)).toEqual(['preparing', 'starting', 'running', 'formatting']);
+    expect(second.ExclusiveStartKey).toEqual({ PK: 'RUNS', SK: 'x' });
+    doc.restore();
   });
 });

@@ -200,4 +200,29 @@ describe('runJob', () => {
       server.close();
     }
   });
+
+  it('job this build cannot parse (a newer request key): state failed and SendTaskFailure, so nothing waits for the timeout', async () => {
+    const fetched = s3.on(GetObjectCommand);
+    const body = {
+      runId: RUN_ID,
+      env: 'python',
+      request: (({ instances, ...rest }) => ({ ...rest, instances: { ...instances, unknown_to_this_build: 1 } }))(runRequestSchema.parse({ environments: ['python'] })),
+      instancesKey: 'instances/abc.json',
+      processes: 2,
+      taskToken: 'task-token',
+      table: 'knapsack-lane-a',
+      bucket: 'bucket-lane-a',
+    };
+    fetched.resolves({ Body: { transformToByteArray: async () => Buffer.from(JSON.stringify(body)) } } as never);
+    await expect(runJob(JOB_URI, deps('ok', new Imds('http://127.0.0.1:9')))).rejects.toMatchObject({ code: 'Worker.BadJob' });
+    expect(states()).toEqual(['failed']);
+    expect(updates()[0]).toMatchObject({ TableName: 'knapsack-lane-a', ExpressionAttributeNames: { '#env': 'python' } });
+    expect(sfn.commandCalls(SendTaskFailureCommand)[0].args[0].input.error).toBe('Worker.BadJob');
+
+    // no run, env or table to report to: it only throws
+    ddb.resetHistory();
+    fetched.resolves({ Body: { transformToByteArray: async () => Buffer.from('{"nothing":true}') } } as never);
+    await expect(runJob(JOB_URI, deps('ok', new Imds('http://127.0.0.1:9')))).rejects.toMatchObject({ code: 'Worker.BadJob' });
+    expect(updates()).toHaveLength(0);
+  });
 });

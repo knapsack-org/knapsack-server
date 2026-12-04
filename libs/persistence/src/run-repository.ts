@@ -1,6 +1,9 @@
 import { ConditionalCheckFailedException, TransactionCanceledException } from '@aws-sdk/client-dynamodb';
 import { DeleteCommand, GetCommand, PutCommand, QueryCommand, TransactWriteCommand, UpdateCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
-import { keys, PHASES, SHOWCASE_OWNER, TTL_ATTRIBUTE, type Run, type RunList, type RunListEntry } from '@ks/contracts';
+import { isTerminalStatus, keys, PHASES, RUN_STATUSES, SHOWCASE_OWNER, TTL_ATTRIBUTE, type Run, type RunList, type RunListEntry } from '@ks/contracts';
+
+/** Statuses of a run past the queue that has not ended: it needs a live execution (Step Functions or LocalRunner). */
+const ACTIVE_STATUSES = RUN_STATUSES.filter((s) => s !== 'queued' && !isTerminalStatus(s));
 
 const isConflict = (err: unknown) => err instanceof ConditionalCheckFailedException || err instanceof TransactionCanceledException;
 
@@ -263,6 +266,31 @@ export class RunRepository {
         }),
       );
       for (const item of res.Items ?? []) out.push({ runId: item.runId as string, createdAt: item.createdAt as string });
+      start = res.LastEvaluatedKey;
+    } while (start);
+    return out;
+  }
+
+  /**
+   * Ids of every run whose list row is past the queue and not ended (`preparing` … `formatting`), all owners.
+   * shortcut: pages through the whole `RUNS` partition; used once at local API start (`failOrphanedRuns`).
+   */
+  async activeRunIds(): Promise<string[]> {
+    const out: string[] = [];
+    const values = Object.fromEntries(ACTIVE_STATUSES.map((s, i) => [`:s${i}`, s]));
+    let start: Record<string, unknown> | undefined;
+    do {
+      const res = await this.doc.send(
+        new QueryCommand({
+          TableName: this.table,
+          KeyConditionExpression: 'PK = :pk',
+          FilterExpression: `#status IN (${Object.keys(values).join(', ')})`,
+          ExpressionAttributeNames: { '#status': 'status' },
+          ExpressionAttributeValues: { ':pk': keys.RUNS_PK, ...values },
+          ExclusiveStartKey: start,
+        }),
+      );
+      for (const item of res.Items ?? []) out.push(item.runId as string);
       start = res.LastEvaluatedKey;
     } while (start);
     return out;
