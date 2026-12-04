@@ -83,7 +83,17 @@ async function getJson(s3: S3Client, bucket: string, key: string): Promise<unkno
 export async function runJob(jobUri: string, deps: AgentDeps): Promise<WorkerResult> {
   const log = deps.log ?? ((line: string) => console.log(line));
   const { bucket, key } = parseS3Uri(jobUri);
-  const job = workerJobSchema.parse(await getJson(deps.s3, bucket, key));
+  const body = await getJson(deps.s3, bucket, key);
+  const parsed = workerJobSchema.safeParse(body);
+  if (!parsed.success) {
+    // An image older or newer than the server (a request key it does not know): report it through the fields this
+    // build still reads, or the LocalRunner and Step Functions would wait for the env until its timeout.
+    const err = new WorkerError('Worker.BadJob', `job does not match this worker's schema: ${parsed.error.message.slice(0, 2000)}`);
+    const target = jobTargetSchema.safeParse(body);
+    if (target.success) await reportFailure(deps, target.data, err, log);
+    throw err;
+  }
+  const job = parsed.data;
   const children: ChildProcess[] = [];
   const timers: NodeJS.Timeout[] = [];
   try {
@@ -91,13 +101,22 @@ export async function runJob(jobUri: string, deps: AgentDeps): Promise<WorkerRes
   } catch (e) {
     const err = e instanceof WorkerError ? e : new WorkerError('Worker.Failed', e instanceof Error ? e.message : String(e));
     for (const child of children) child.kill('SIGKILL');
-    await updateEnv(deps.ddb, job, { state: 'failed' }).catch((x) => log(`progress write failed: ${x}`));
-    if (job.taskToken) {
-      await deps.sfn.send(new SendTaskFailureCommand({ taskToken: job.taskToken, error: err.code, cause: err.message.slice(0, 32_000) }));
-    }
+    await reportFailure(deps, job, err, log);
     throw err;
   } finally {
     for (const t of timers) clearInterval(t);
+  }
+}
+
+/** The fields of a job that say where to report (run, env, table, task token), whatever else the job holds. */
+const jobTargetSchema = workerJobSchema.pick({ runId: true, env: true, table: true, taskToken: true }).loose();
+type JobTarget = Pick<WorkerJob, 'runId' | 'env' | 'table' | 'taskToken'>;
+
+/** Env state `failed` (the LocalRunner polls it), then SendTaskFailure when the job has a task token (Step Functions). */
+async function reportFailure(deps: AgentDeps, target: JobTarget, err: WorkerError, log: (line: string) => void): Promise<void> {
+  await updateEnv(deps.ddb, target, { state: 'failed' }).catch((x) => log(`progress write failed: ${x}`));
+  if (target.taskToken) {
+    await deps.sfn.send(new SendTaskFailureCommand({ taskToken: target.taskToken, error: err.code, cause: err.message.slice(0, 32_000) }));
   }
 }
 
@@ -230,7 +249,7 @@ async function finishedRaws(s3: S3Client, job: WorkerJob): Promise<{ keys: strin
 }
 
 /** `SET envs.<env>.<field> = …` (or the whole `envs.<env>` map with WHOLE), always with `version = version + 1`. */
-async function updateEnv(ddb: DynamoDBClient, job: WorkerJob, fields: Record<string, Value> & { state?: EnvState }, whole = false): Promise<void> {
+async function updateEnv(ddb: DynamoDBClient, job: Pick<WorkerJob, 'runId' | 'env' | 'table'>, fields: Record<string, Value> & { state?: EnvState }, whole = false): Promise<void> {
   const names: Record<string, string> = { '#envs': 'envs', '#env': job.env, '#version': 'version' };
   const values: Record<string, AttributeValue> = { ':one': { N: '1' } };
   const sets = ['#version = #version + :one'];

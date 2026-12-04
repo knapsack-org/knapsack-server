@@ -149,6 +149,29 @@ export async function fail(d: Deps, runId: string, error: { code: string; messag
   await release(d, runId);
 }
 
+/**
+ * Local API start (LOCAL=1): the LocalRunner executions of the previous process are gone, so no run can be active yet.
+ * Fail every run past the queue that has not ended, and the lock holder whatever its status (a queued holder was
+ * claimed but never prepared; a finished or missing one kept the lock): `fail` stops its workers, releases the lock
+ * and starts the next queued run. Never on AWS, where Step Functions executions outlive the API. Returns the failed runs.
+ */
+export async function failOrphanedRuns(d: Deps): Promise<string[]> {
+  const ids = new Set(await d.repo.activeRunIds());
+  const holder = await d.repo.activeRunId();
+  if (holder) ids.add(holder);
+  const failed: string[] = [];
+  for (const runId of ids) {
+    const run = await d.repo.get(runId);
+    if (run?.status === 'queued' && runId !== holder) continue; // still waiting in the queue: not orphaned
+    if (run?.status === 'queued') await d.repo.dequeue(run); // a queue row left behind would be claimed again
+    if (run && !isTerminalStatus(run.status)) failed.push(runId);
+    d.log.warn('failing a run left active by the previous API process', { runId, status: run?.status });
+    await fail(d, runId, { code: 'Orphaned', message: 'the local API restarted while this run was active' });
+  }
+  await startNext(d); // the lock may have been free already, with runs waiting
+  return failed;
+}
+
 /** `POST /runs/{id}/cancel` (Q37): a queued run leaves the queue; an active one is stopped. */
 export async function cancel(d: Deps, runId: string): Promise<Run | undefined> {
   const run = await d.repo.get(runId);
