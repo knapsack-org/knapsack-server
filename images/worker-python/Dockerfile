@@ -4,7 +4,7 @@
 #     --build-arg BENCHMARK_SHA=<sha from images/pins.json> -f images/worker-python/Dockerfile -t knapsack-worker-python .
 # Run: `docker run <image>` with JOB_URI (+ AWS_REGION, endpoints, credentials; libs/contracts workerEnvSchema),
 #      `docker run <image> describe` prints the catalog JSON (P6).
-FROM node:22-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee AS node
+FROM node:26-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 AS node
 
 FROM python:3.15-slim@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928
 RUN pip install --no-cache-dir --only-binary=:all: numpy==2.5.5 scipy==1.18.1 psutil==7.2.2
