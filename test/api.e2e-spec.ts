@@ -93,6 +93,8 @@ describe('run lifecycle', () => {
     const run = await http().get(`${API}/runs/${runId}`).set(auth()).expect(200);
     expect(run.body).toMatchObject({ status: 'succeeded', envs: { python: { state: 'done', instancesDone: 3 }, matlab: { state: 'done' } } });
     expect(Object.keys(run.body.phases)).toEqual(expect.arrayContaining(['queued', 'instances', 'boot', 'execution', 'output']));
+    // The request had no list: the run stores the catalog's, so the workers never run a hidden algorithm.
+    expect(run.body.request.algorithms).toEqual(['bnb', 'dp', 'ilp', 'qubo', 'qubo_chz']);
     await http().get(`${API}/runs/${runId}`).set({ ...auth(), 'if-none-match': run.headers.etag }).expect(304);
     expect(await active()).toEqual({ runId: null });
 

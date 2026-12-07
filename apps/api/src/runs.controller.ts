@@ -139,6 +139,8 @@ export class RunsController {
     const rules = ACCOUNT_RULES[level];
     const errors = accountIssues(rules, request);
     if (errors.length) throw new BadRequestException({ type: PROBLEM_TYPES.configNotAllowed, message: 'The run asks more than your account allows.', errors });
+    // After the account check, which asks for a list when the account has blocked algorithms.
+    request.algorithms ??= this.validator.commonAlgorithms(request.environments);
     const sub = req.user!.sub;
     const previous = await repo.userRunId(sub);
     const held = previous ? await repo.get(previous) : undefined;

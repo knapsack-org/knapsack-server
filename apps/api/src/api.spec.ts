@@ -20,6 +20,12 @@ const rejected = (body: unknown) => {
 describe('RequestValidator', () => {
   it('fills defaults and accepts known algorithms with valid config', () => {
     expect(validator.validate(undefined).environments).toEqual(['matlab', 'python']);
+    // No list = the catalog's algorithms, which a run stores (the benchmarks would otherwise run hidden ones such as qaoa).
+    expect(validator.commonAlgorithms(['matlab', 'python'])).toEqual(['bnb', 'dp', 'ilp', 'qubo', 'qubo_chz']);
+    const real = new RequestValidator(loadCatalog('libs/catalog')).commonAlgorithms(['python']);
+    expect(real).toContain('qubo_a10');
+    expect(real).not.toContain('qaoa');
+    expect(new RequestValidator({}).commonAlgorithms(['python'])).toBeUndefined();
     expect(validator.validate({ algorithms: ['ilp'], algorithm_config: { ilp: { repeats: 2 }, dp: { repeats: 1 } } }).algorithms).toEqual(['ilp']);
     // Lambda: a raw JSON Buffer body (AWS 400 "Unrecognized keys: 0, 1, …") is parsed; a non-JSON one is a 400.
     expect(validator.validate(Buffer.from(JSON.stringify({ seed: 7 }))).seed).toBe(7);
