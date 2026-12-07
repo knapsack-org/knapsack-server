@@ -6,7 +6,7 @@
 #      `docker run <image> describe` prints the catalog JSON (P6).
 FROM node:26-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 AS node
 
-FROM debian:sid-slim@sha256:221cb1673dc474811ff69c5d40750ad1c7043b45df553072709a58328b6a156e
+FROM debian:sid-slim@sha256:07a3205e8583fdff12d2b05bd030f50437e9fd340ee616df0c05dc77af75767b
 # Only sid ships Octave 11.3 for arm64, and sid moves on: apt reads a fixed snapshot.debian.org date, so the pinned
 # version stays installable. Bump DEBIAN_SNAPSHOT and the version together.
 ARG DEBIAN_SNAPSHOT=20261120T000000Z
