@@ -80,4 +80,14 @@ export class RequestValidator {
     if (errors.length) throw invalidRequest(errors);
     return request;
   }
+
+  /**
+   * The catalog ids every given environment offers, in catalog order; undefined when none is available. A run stores this
+   * list when its request has none: the benchmarks, given no list, run every algorithm they have, hidden ones included.
+   */
+  commonAlgorithms(envs: RunRequest['environments']): string[] | undefined {
+    const lists = envs.flatMap((env) => (this.catalog[env] ? [this.catalog[env].algorithms.map((a) => a.id)] : []));
+    const common = lists[0]?.filter((id) => lists.every((l) => l.includes(id)));
+    return common?.length ? common : undefined;
+  }
 }
