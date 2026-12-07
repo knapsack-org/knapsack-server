@@ -20,8 +20,17 @@ const tokenRes = await fetch(`${issuer}/token`, {
 if (!tokenRes.ok) throw new Error(`mock OIDC answered ${tokenRes.status}; run \`pnpm local:up\``);
 const auth = { authorization: `Bearer ${(await tokenRes.json()).access_token}` };
 
+// The catalog's algorithms in every environment, without qaoa and qaoa_a10: a local catalog may offer them (dev panel),
+// and they stop the run above 20 qubits. Sending no list would let the API store the whole catalog.
+const catalogRes = await fetch(`${api}/algorithms`, { headers: auth });
+if (!catalogRes.ok) throw new Error(`GET /algorithms answered ${catalogRes.status}`);
+const catalog = await catalogRes.json();
+const lists = environments.map((env) => (catalog[env]?.algorithms ?? []).map((a) => a.id));
+const algorithms = lists[0].filter((id) => !['qaoa', 'qaoa_a10'].includes(id) && lists.every((l) => l.includes(id)));
+if (!algorithms.length) throw new Error(`no algorithm offered in ${environments.join(', ')}`);
+
 const started = Date.now();
-const created = await fetch(`${api}/runs`, { method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, body: JSON.stringify({ environments, instances: { count: Number(process.env.COUNT ?? 3) } }) });
+const created = await fetch(`${api}/runs`, { method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, body: JSON.stringify({ environments, algorithms, instances: { count: Number(process.env.COUNT ?? 3) } }) });
 if (created.status !== 202) throw new Error(`POST /runs answered ${created.status}: ${await created.text()}`);
 const { runId } = await created.json();
 console.log(`run ${runId} created`);
