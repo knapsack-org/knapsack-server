@@ -27,8 +27,8 @@
     "knapsack-output": "node scripts/run.mjs libs/output/src/cli"
   },
   "dependencies": {
-    "@aws-lambda-powertools/logger": "^2.35.0",
-    "@aws-lambda-powertools/tracer": "^2.35.0",
+    "@aws-lambda-powertools/logger": "^2.37.0",
+    "@aws-lambda-powertools/tracer": "^2.37.0",
     "@aws-sdk/client-dynamodb": "^3.1183.0",
     "@aws-sdk/client-ec2": "^3.1183.0",
     "@aws-sdk/client-s3": "^3.1183.0",
