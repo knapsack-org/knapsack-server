@@ -35,7 +35,7 @@ describe('account types (ADR 0028)', () => {
   it('lists each breach of the rules, never clamps', () => {
     const ok = runRequestSchema.parse({ environments: ['python'], algorithms: ['dp', 'greedy'], instances: { count: 50, max_items: 100 } });
     expect(accountIssues(ACCOUNT_RULES.pro, ok)).toEqual([]);
-    const big = runRequestSchema.parse({ algorithms: ['dp', 'ising', 'qc'], instances: { count: 100, max_items: 101 } });
+    const big = runRequestSchema.parse({ algorithms: ['dp', 'ising', 'qubo_a10'], instances: { count: 100, max_items: 101 } });
     expect(accountIssues(ACCOUNT_RULES.pro, big).map((i) => i.path)).toEqual(['instances.count', 'instances.max_items', 'algorithms', 'algorithms']);
     // No list = every algorithm, the blocked ones included.
     expect(accountIssues(ACCOUNT_RULES.pro, runRequestSchema.parse({ environments: ['python'], instances: { count: 10, max_items: 50 } })).map((i) => i.path)).toEqual(['algorithms']);
