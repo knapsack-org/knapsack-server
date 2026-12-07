@@ -125,7 +125,7 @@ describe('RunRequest', () => {
   it('cargo_loading offers every algorithm (ADR 0035)', () => {
     const base = { use_case: 'cargo_loading', instances: USE_CASES.cargo_loading.preset };
     expect(runRequestSchema.safeParse(base).success).toBe(true);
-    expect(runRequestSchema.safeParse({ ...base, algorithms: ['dp', 'fptas', 'qubo', 'ising', 'sa'] }).success).toBe(true);
+    expect(runRequestSchema.safeParse({ ...base, algorithms: ['dp', 'fptas', 'qubo_octave', 'ising', 'sa'] }).success).toBe(true);
   });
 
   it('reads a stored run that followed earlier use-case rules', () => {

@@ -13,6 +13,8 @@ const build = spawnSync(process.execPath, [join(root, 'scripts', 'build.mjs'), '
 if (build.status !== 0) process.exit(build.status ?? 1);
 const { describeOutputSchema, ENVIRONMENTS, PROJECTS } = createRequire(import.meta.url)(join(root, 'dist', 'out', 'libs', 'contracts', 'src', 'index.js'));
 
+// qaoa and qaoa_a10 stop a run on any instance above 20 qubits (nearly all of them), so the site does not offer them.
+const HIDDEN = new Set(['qaoa', 'qaoa_a10']);
 const envs = process.argv.slice(2).length ? process.argv.slice(2) : ENVIRONMENTS;
 const out = join(root, 'libs', 'catalog');
 mkdirSync(out, { recursive: true });
@@ -32,6 +34,8 @@ for (const env of envs) {
     failed = true;
     continue;
   }
+  describe.algorithms = describe.algorithms.filter((a) => !HIDDEN.has(a.id));
+  for (const id of HIDDEN) delete describe.algorithm_schemas[id];
   writeFileSync(join(out, `catalog.${env}.json`), JSON.stringify(describe, null, 2) + '\n');
   console.log(`${env}: ${describe.algorithms.length} algorithms (${describe.environment.interpreter} ${describe.environment.version}) → libs/catalog/catalog.${env}.json`);
 }

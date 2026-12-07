@@ -35,7 +35,7 @@ export type AccountRules = z.infer<typeof accountRulesSchema>;
 export const ACCOUNT_RULES: Record<AccountType, AccountRules> = {
   administrator: { weeklyCredits: null, maxInstances: 100, maxItems: LIMITS.maxItems, maxCoefficient: LIMITS.maxCoefficient, blockedAlgorithms: [], environments: [...ENVIRONMENTS], computers: [...COMPUTER_IDS] },
   premium: { weeklyCredits: 2000, maxInstances: 100, maxItems: LIMITS.maxItems, maxCoefficient: LIMITS.maxCoefficient, blockedAlgorithms: [], environments: [...ENVIRONMENTS], computers: [...COMPUTER_IDS] },
-  pro: { weeklyCredits: 500, maxInstances: 50, maxItems: 100, maxCoefficient: LIMITS.maxCoefficient, blockedAlgorithms: ['ising', 'qc'], environments: [...ENVIRONMENTS], computers: [DEFAULT_COMPUTER] },
+  pro: { weeklyCredits: 500, maxInstances: 50, maxItems: 100, maxCoefficient: LIMITS.maxCoefficient, blockedAlgorithms: ['ising', 'qubo_a10'], environments: [...ENVIRONMENTS], computers: [DEFAULT_COMPUTER] },
 };
 
 /** The highest account type among `groups`, or `viewer`. */

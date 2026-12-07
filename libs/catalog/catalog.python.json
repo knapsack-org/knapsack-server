@@ -105,10 +105,10 @@
       }
     },
     {
-      "id": "qc",
-      "label": "QC (QUBO + Tabu Search)",
-      "description": "Heuristic (quantum computing experiments): today the QUBO variant B code, the knapsack written as a QUBO minimised by a multi-start tabu search, then decoded and repaired. Its modules also hold a simulated QAOA and a ratio greedy.",
-      "short_label": "QC",
+      "id": "qubo_a10",
+      "label": "QUBO A10 + Tabu Search",
+      "description": "Heuristic (quantum computing experiments): today the QUBO MATLAB code, the knapsack written as a QUBO minimised by a multi-start tabu search, then decoded and repaired. Its modules also hold a simulated QAOA and a ratio greedy.",
+      "short_label": "QUBO A10",
       "exact": false,
       "reference": false,
       "config": {
@@ -129,16 +129,14 @@
       }
     },
     {
-      "id": "qubo",
-      "label": "QUBO A + Tabu Search (slack-optimal)",
-      "description": "Variant A. Heuristic: the knapsack written as a QUBO (capacity as a squared penalty with a binary-encoded slack), minimised by a multi-start tabu search, then decoded and repaired if infeasible.",
-      "short_label": "QUBO A",
+      "id": "qubo_matlab",
+      "label": "QUBO MATLAB + Tabu Search",
+      "description": "Same code as QUBO Octave for now; meant for the MATLAB Quantum Computing package. Heuristic: the knapsack written as a QUBO (capacity as a squared penalty with a binary-encoded slack), minimised by a multi-start tabu search, then decoded and repaired if infeasible.",
+      "short_label": "QUBO MATLAB",
       "exact": false,
       "reference": false,
       "config": {
-        "penalty": "auto",
         "tabu": {
-          "mode": "slack-optimal",
           "restarts": 20,
           "max_iter_factor": 100,
           "stall_factor": 20,
@@ -148,14 +146,16 @@
       }
     },
     {
-      "id": "qubo_b",
-      "label": "QUBO B + Tabu Search",
-      "description": "Variant B (same code as variant A for now). Heuristic: the knapsack written as a QUBO (capacity as a squared penalty with a binary-encoded slack), minimised by a multi-start tabu search, then decoded and repaired if infeasible.",
-      "short_label": "QUBO B",
+      "id": "qubo_octave",
+      "label": "QUBO Octave + Tabu Search (slack-optimal)",
+      "description": "Heuristic: the knapsack written as a QUBO (capacity as a squared penalty with a binary-encoded slack), minimised by a multi-start tabu search, then decoded and repaired if infeasible.",
+      "short_label": "QUBO Octave",
       "exact": false,
       "reference": false,
       "config": {
+        "penalty": "auto",
         "tabu": {
+          "mode": "slack-optimal",
           "restarts": 20,
           "max_iter_factor": 100,
           "stall_factor": 20,
@@ -840,7 +840,7 @@
         }
       }
     },
-    "qc": {
+    "qubo_a10": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "entry": {
         "type": "object",
@@ -857,7 +857,7 @@
         "properties": {
           "id": {
             "enum": [
-              "qc"
+              "qubo_a10"
             ]
           },
           "label": {
@@ -1033,7 +1033,7 @@
         }
       }
     },
-    "qubo": {
+    "qubo_matlab": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "entry": {
         "type": "object",
@@ -1050,7 +1050,7 @@
         "properties": {
           "id": {
             "enum": [
-              "qubo"
+              "qubo_matlab"
             ]
           },
           "label": {
@@ -1077,34 +1077,20 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "penalty",
           "tabu",
           "repeats"
         ],
         "properties": {
-          "penalty": {
-            "type": [
-              "string",
-              "number"
-            ]
-          },
           "tabu": {
             "type": "object",
             "additionalProperties": false,
             "required": [
-              "mode",
               "restarts",
               "max_iter_factor",
               "stall_factor",
               "tenure_min"
             ],
             "properties": {
-              "mode": {
-                "enum": [
-                  "slack-optimal",
-                  "all-bits"
-                ]
-              },
               "restarts": {
                 "type": "integer",
                 "minimum": 1
@@ -1205,7 +1191,7 @@
         }
       }
     },
-    "qubo_b": {
+    "qubo_octave": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "entry": {
         "type": "object",
@@ -1222,7 +1208,7 @@
         "properties": {
           "id": {
             "enum": [
-              "qubo_b"
+              "qubo_octave"
             ]
           },
           "label": {
@@ -1249,20 +1235,34 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
+          "penalty",
           "tabu",
           "repeats"
         ],
         "properties": {
+          "penalty": {
+            "type": [
+              "string",
+              "number"
+            ]
+          },
           "tabu": {
             "type": "object",
             "additionalProperties": false,
             "required": [
+              "mode",
               "restarts",
               "max_iter_factor",
               "stall_factor",
               "tenure_min"
             ],
             "properties": {
+              "mode": {
+                "enum": [
+                  "slack-optimal",
+                  "all-bits"
+                ]
+              },
               "restarts": {
                 "type": "integer",
                 "minimum": 1
