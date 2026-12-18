@@ -6,7 +6,7 @@
 #      `docker run <image> describe` prints the catalog JSON (P6).
 FROM node:26-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 AS node
 
-FROM python:3.15-slim@sha256:63bb298d2b7b88f176f51b5189f54ce6535c997682ea70885d2132f5d473a8a5
+FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
 RUN pip install --no-cache-dir --only-binary=:all: numpy==2.5.5 scipy==1.18.1 psutil==7.2.2
 # Node 26 links libatomic on arm64; the python slim base lacks it.
 RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 && rm -rf /var/lib/apt/lists/*
